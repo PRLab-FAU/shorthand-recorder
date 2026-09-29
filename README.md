@@ -146,6 +146,10 @@ The app is static; hosting only serves the code – recordings never leave the u
 firebase deploy --only hosting --project <project-id>
 ```
 
+Release routine: bump `APP_VERSION`, commit, tag (`git tag -a v0.4.0 -m "…"`), deploy.
+To roll back, check out the previous tag and deploy again (or use *Hosting → Release history*
+in the Firebase console).
+
 `firebase.json` sets `Cache-Control: no-cache`, so a reload always picks up the latest version.
 Bump `APP_VERSION` in `js/app.js` for every deployed change (it is stored in each sample).
 Note: the browser autosave belongs to the site address – data autosaved under `file://` or
