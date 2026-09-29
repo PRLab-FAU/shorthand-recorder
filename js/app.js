@@ -1,0 +1,818 @@
+'use strict';
+(() => {
+  const { PHASE, COLS, C } = Render;
+  // Bump on every deployed change; stored in each sample.
+  const APP_VERSION = '0.3.0';
+  const $ = (id) => document.getElementById(id);
+  const round = (v, d) => { const f = 10 ** d; return Math.round(v * f) / f; };
+  const pad = (n) => String(n).padStart(4, '0');
+
+  const DEFAULTS = {
+    // writing field (mm)
+    rows: 3, rowSpacingMm: 35, levelMm: 6, helpersAbove: 2, helpersBelow: 1, marginTopMm: 12,
+    showGuides: true, recordHover: true, allowMouse: false, repeats: 1,
+    // calibration: physical width of the display the window is on (Cintiq 16: ~344 mm)
+    displayWidthMm: 344.2, showRuler: false,
+    // rendering
+    nib: 'pointed', widthMm: 0.8, minRatio: 0.15, gamma: 1, nibAngle: 40, broadPressure: true,
+    smoothing: 0, color: '#141821',
+    // replay / export
+    replaySpeed: 1, pngScale: 2, pngCrop: true, pngGuides: false,
+  };
+  const RENDER_KEYS = ['nib', 'widthMm', 'minRatio', 'gamma', 'nibAngle', 'broadPressure', 'smoothing', 'color'];
+
+  // ---------------------------------------------------------------- settings
+  let settings = loadSettings();
+
+  function loadSettings() {
+    try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem('sr.settings') || '{}') }; }
+    catch { return { ...DEFAULTS }; }
+  }
+  function saveSettings() {
+    try { localStorage.setItem('sr.settings', JSON.stringify(settings)); } catch { /* ignore */ }
+  }
+
+  const fmt = (v) => (typeof v === 'number' ? String(round(v, 2)) : String(v));
+
+  function syncInputs() {
+    document.querySelectorAll('[data-setting]').forEach((el) => {
+      const v = settings[el.dataset.setting];
+      if (el.type === 'checkbox') el.checked = !!v; else el.value = v;
+    });
+    syncOutputs();
+  }
+  function syncOutputs() {
+    document.querySelectorAll('output[data-for]').forEach((o) => { o.textContent = fmt(settings[o.dataset.for]); });
+    $('panel').dataset.nib = settings.nib;
+    const k = pxPerMm();
+    $('calib-info').textContent =
+      `${round(k, 3)} CSS px/mm · screen ${screen.width}×${screen.height} CSS px · devicePixelRatio ${dpr}`;
+  }
+
+  function bindSettings() {
+    document.querySelectorAll('[data-setting]').forEach((el) => {
+      const evt = el.type === 'checkbox' || el.tagName === 'SELECT' ? 'change' : 'input';
+      el.addEventListener(evt, () => {
+        const key = el.dataset.setting;
+        let v = el.type === 'checkbox' ? el.checked : el.value;
+        if (typeof DEFAULTS[key] === 'number') {
+          v = parseFloat(v);
+          if (!Number.isFinite(v)) return;
+        }
+        settings[key] = v;
+        saveSettings();
+        syncOutputs();
+        drawGuides();
+        redraw();
+        updateCounter();
+      });
+    });
+  }
+
+  // ---------------------------------------------------------------- canvas & geometry
+  const stage = $('stage'), guides = $('guides'), ink = $('ink');
+  const gctx = guides.getContext('2d'), ictx = ink.getContext('2d');
+  let dpr = window.devicePixelRatio || 1, stageW = 0, stageH = 0, inkRect = null;
+
+  // CSS px per mm on the display the window is on.
+  function pxPerMm() { return screen.width / settings.displayWidthMm; }
+
+  // Guide lines in mm from the top of the writing field (px = mm × pxPerMm).
+  // Helper line of level l lies l × levelMm above its baseline (negative: below).
+  function geometry() {
+    const k = pxPerMm(), s = settings, baselinesMm = [], helperLevels = [];
+    for (let i = s.helpersAbove; i >= 1; i--) helperLevels.push(i);
+    for (let i = 1; i <= s.helpersBelow; i++) helperLevels.push(-i);
+    for (let r = 0; r < s.rows; r++) {
+      const base = s.marginTopMm + s.helpersAbove * s.levelMm + r * s.rowSpacingMm;
+      if ((base + s.helpersBelow * s.levelMm) * k > stageH) break;
+      baselinesMm.push(round(base, 3));
+    }
+    return { baselinesMm, levelMm: s.levelMm, helperLevels };
+  }
+
+  function line(ctx, x0, y0, x1, y1) { ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke(); }
+
+  function paintGuides(ctx, g, w, k) {
+    ctx.save();
+    for (const base of g.baselinesMm) {
+      ctx.setLineDash([6, 6]); ctx.strokeStyle = '#c3cddb'; ctx.lineWidth = 1;
+      for (const l of g.helperLevels) { const y = (base - l * g.levelMm) * k; line(ctx, 0, y, w, y); }
+      ctx.setLineDash([]); ctx.strokeStyle = '#8193ad'; ctx.lineWidth = 1.5;
+      line(ctx, 0, base * k, w, base * k);
+    }
+    ctx.restore();
+  }
+
+  function paintRuler(ctx, k, h) {
+    const x0 = 20, y = h - 34;
+    ctx.save();
+    ctx.strokeStyle = ctx.fillStyle = '#d0402f'; ctx.lineWidth = 1;
+    line(ctx, x0, y, x0 + 100 * k, y);
+    for (let mm = 0; mm <= 100; mm += 5) {
+      const t = mm % 50 === 0 ? 14 : mm % 10 === 0 ? 9 : 5;
+      line(ctx, x0 + mm * k, y - t, x0 + mm * k, y);
+    }
+    ctx.font = '12px system-ui, sans-serif';
+    ctx.fillText('100 mm', x0, y + 16);
+    ctx.restore();
+  }
+
+  function drawGuides() {
+    gctx.clearRect(0, 0, stageW, stageH);
+    if (settings.showGuides) paintGuides(gctx, geometry(), stageW, pxPerMm());
+    if (settings.showRuler) paintRuler(gctx, pxPerMm(), stageH);
+  }
+
+  function redraw() {
+    ictx.clearRect(0, 0, stageW, stageH);
+    Render.drawAll(ictx, cur.points, settings, pxPerMm());
+  }
+
+  function resize() {
+    dpr = window.devicePixelRatio || 1;
+    stageW = stage.clientWidth;
+    stageH = stage.clientHeight;
+    for (const c of [guides, ink]) {
+      c.width = Math.round(stageW * dpr);
+      c.height = Math.round(stageH * dpr);
+      c.getContext('2d').setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    inkRect = ink.getBoundingClientRect();
+    syncOutputs();
+    drawGuides();
+    redraw();
+  }
+
+  // ---------------------------------------------------------------- state
+  const state = {
+    session: null,
+    prompts: [],
+    promptIndex: 0,
+    repeatCount: 0,
+    samples: [],
+    dirHandle: null,
+  };
+  let storeOk = true;
+
+  const newCurrent = () => ({ points: [], strokes: 0, t0: null, startEpoch: null });
+  let cur = newCurrent();
+  let active = null;       // pen currently down: { id, stroke, last }
+  let replayId = null;     // requestAnimationFrame id while replaying
+  let replayShown = false; // canvas shows a replay instead of the current sample
+
+  function newSessionObj(system) {
+    const d = new Date();
+    const id = 'S' + d.toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
+    return { id, created: d.toISOString(), writerId: '', system: system || 'Gabelsberger', notes: '', nextSeq: 1 };
+  }
+
+  async function persistState() {
+    if (!storeOk) return;
+    try {
+      await Store.setKV('state', {
+        session: state.session,
+        promptsText: $('prompt-list').value,
+        promptIndex: state.promptIndex,
+        repeatCount: state.repeatCount,
+        promptValue: $('prompt').value,
+      });
+    } catch (err) { autosaveFailed(err); }
+  }
+
+  function autosaveFailed(err) {
+    storeOk = false;
+    console.error(err);
+    toast('Autosave in the browser failed – export or use an output folder!', 5000);
+    updateStatus();
+  }
+
+  // ---------------------------------------------------------------- pen input
+  let lastHint = 0;
+  function hint(msg) {
+    if (performance.now() - lastHint > 4000) { toast(msg, 3000); lastHint = performance.now(); }
+  }
+
+  function accept(e) {
+    if (e.pointerType === 'pen' || settings.allowMouse) return true;
+    hint(`${e.pointerType} input ignored – enable “Accept mouse / touch” under Writing field for testing.`);
+    return false;
+  }
+  const isEraser = (e) => (e.buttons & 32) !== 0 || e.button === 5;
+
+  function record(e, phase, stroke) {
+    if (cur.t0 === null) { cur.t0 = e.timeStamp; cur.startEpoch = performance.timeOrigin + e.timeStamp; }
+    cur.points.push([
+      round(e.timeStamp - cur.t0, 3),
+      round(e.clientX - inkRect.left, 3),
+      round(e.clientY - inkRect.top, 3),
+      round(e.pressure, 4),
+      e.tiltX || 0,
+      e.tiltY || 0,
+      e.twist || 0,
+      e.buttons,
+      phase,
+      stroke,
+    ]);
+  }
+
+  function liveDraw() {
+    const q = cur.points[cur.points.length - 1];
+    const pt = { x: q[C.x], y: q[C.y], p: q[C.pressure] };
+    if (active.last) {
+      Render.setup(ictx, settings);
+      Render.segment(ictx, active.last, pt, settings, pxPerMm());
+    }
+    active.last = pt;
+  }
+
+  const coalesced = (e) => {
+    const list = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+    return list.length ? list : [e];
+  };
+
+  ink.addEventListener('pointerdown', (e) => {
+    if (active) return;
+    if (!accept(e)) return;
+    if (isEraser(e)) { hint('The eraser end is ignored – use Undo or Clear.'); return; }
+    e.preventDefault();
+    if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+    if (replayId || replayShown) { stopReplay(); redraw(); }
+    try { ink.setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
+    inkRect = ink.getBoundingClientRect();
+    active = { id: e.pointerId, stroke: cur.strokes++, last: null };
+    record(e, PHASE.DOWN, active.stroke);
+    liveDraw();
+    updateStatus();
+  });
+
+  ink.addEventListener('pointermove', (e) => {
+    if (active && e.pointerId === active.id) {
+      for (const ce of coalesced(e)) { record(ce, PHASE.MOVE, active.stroke); liveDraw(); }
+    } else if (!active && e.pointerType === 'pen' && settings.recordHover && cur.strokes > 0 && !isEraser(e)) {
+      // Pen in the air between strokes (only after the first stroke of a sample).
+      for (const ce of coalesced(e)) record(ce, PHASE.HOVER, -1);
+    }
+  });
+
+  function endStroke(e) {
+    if (!active || e.pointerId !== active.id) return;
+    record(e, PHASE.UP, active.stroke);
+    active = null;
+    redraw(); // full redraw applies smoothing and draws single-point strokes
+    updateStatus();
+  }
+  ink.addEventListener('pointerup', endStroke);
+  ink.addEventListener('pointercancel', endStroke);
+  ink.addEventListener('lostpointercapture', endStroke);
+  stage.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  // ---------------------------------------------------------------- sample actions
+  function stats(points) {
+    const dts = [], strokeIds = new Set();
+    let nHover = 0;
+    for (let i = 0; i < points.length; i++) {
+      const q = points[i], p = points[i - 1];
+      if (q[C.phase] === PHASE.HOVER) { nHover++; continue; }
+      strokeIds.add(q[C.stroke]);
+      if (q[C.phase] === PHASE.MOVE && p && p[C.stroke] === q[C.stroke]) {
+        const dt = q[C.t] - p[C.t];
+        if (dt > 0) dts.push(dt);
+      }
+    }
+    dts.sort((a, b) => a - b);
+    const med = dts.length ? dts[dts.length >> 1] : null;
+    return {
+      nPoints: points.length,
+      nStrokes: strokeIds.size,
+      nHover,
+      durationMs: points.length ? points[points.length - 1][C.t] : 0,
+      medianDtMs: med === null ? null : round(med, 3),
+      rateHz: med ? round(1000 / med, 1) : null,
+    };
+  }
+
+  function environment() {
+    return {
+      userAgent: navigator.userAgent,
+      screen: { width: screen.width, height: screen.height },
+      displayWidthMm: settings.displayWidthMm,
+    };
+  }
+
+  // Everything that is the same for the whole session (system, environment, column
+  // meaning) lives in the session file; a sample only keeps what can vary per sample.
+  function buildSample() {
+    const seq = state.session.nextSeq++;
+    const prompt = $('prompt').value.trim();
+    const listPrompt = state.prompts.length ? state.prompts[state.promptIndex] ?? null : null;
+    state.session.environment = environment();
+    return {
+      id: `${state.session.id}_${pad(seq)}`,
+      seq,
+      sessionId: state.session.id,
+      writerId: state.session.writerId,
+      prompt,
+      // only when the label was edited and differs from the prompt list entry
+      ...(listPrompt !== null && listPrompt !== prompt ? { listPrompt } : {}),
+      promptIndex: state.prompts.length ? state.promptIndex : null,
+      repetition: state.repeatCount + 1,
+      recordedAt: new Date(cur.startEpoch).toISOString(),
+      appVersion: APP_VERSION,
+      canvas: { widthPx: stageW, heightPx: stageH, pxPerMm: round(pxPerMm(), 5), devicePixelRatio: dpr },
+      guides: geometry(),
+      render: Object.fromEntries(RENDER_KEYS.map((k) => [k, settings[k]])),
+      stats: stats(cur.points),
+      columns: COLS,
+      points: cur.points,
+    };
+  }
+
+  function clearCurrent() {
+    if (active) return;
+    cur = newCurrent();
+    redraw();
+    updateStatus();
+  }
+
+  function undo() {
+    if (active || cur.strokes === 0) return;
+    const last = cur.strokes - 1;
+    // Points are chronological: cut everything from the first point of the last
+    // stroke on (that stroke plus the hover after it).
+    cur.points.length = cur.points.findIndex((q) => q[C.stroke] === last);
+    cur.strokes = last;
+    if (cur.strokes === 0) cur = newCurrent();
+    redraw();
+    updateStatus();
+  }
+
+  async function saveAndNext() {
+    if (active) return;
+    if (cur.strokes === 0) { toast('Nothing written yet – use Skip to move on.'); return; }
+    stopReplay();
+    const sample = buildSample();
+    state.samples.push(sample);
+    toast(`Saved #${sample.seq}${sample.prompt ? ` – ${sample.prompt}` : ''}`);
+    advance();
+    renderSampleList();
+    if (storeOk) { try { await Store.putSample(sample); } catch (err) { autosaveFailed(err); } }
+    await writeToFolder(sample);
+  }
+
+  function advance() {
+    const reps = Math.max(1, Math.round(settings.repeats));
+    state.repeatCount++;
+    if (state.repeatCount >= reps) {
+      state.repeatCount = 0;
+      if (state.prompts.length) state.promptIndex = Math.min(state.promptIndex + 1, state.prompts.length);
+      else $('prompt').value = '';
+      showPrompt();
+    }
+    cur = newCurrent();
+    redraw();
+    updateCounter();
+    updateStatus();
+    persistState();
+  }
+
+  function discardOk() {
+    return cur.strokes === 0 || confirm('Discard the current (unsaved) writing?');
+  }
+
+  function skip() {
+    if (active || !discardOk()) return;
+    state.repeatCount = 0;
+    if (state.prompts.length) state.promptIndex = Math.min(state.promptIndex + 1, state.prompts.length);
+    else $('prompt').value = '';
+    cur = newCurrent();
+    showPrompt(); redraw(); updateStatus(); persistState();
+  }
+
+  function back() {
+    if (active || !state.prompts.length || !discardOk()) return;
+    state.repeatCount = 0;
+    state.promptIndex = Math.max(0, state.promptIndex - 1);
+    cur = newCurrent();
+    showPrompt(); redraw(); updateStatus(); persistState();
+  }
+
+  // ---------------------------------------------------------------- replay
+  function startReplay() {
+    if (active) return;
+    const src = cur.strokes ? { points: cur.points } : state.samples[state.samples.length - 1];
+    if (!src) { toast('Nothing to replay'); return; }
+    if (!cur.strokes) toast(`Replaying saved sample #${src.seq}`);
+    stopReplay();
+    replayShown = !cur.strokes;
+    const pts = src.points, T = pts[pts.length - 1][C.t], k = pxPerMm();
+    const speed = settings.replaySpeed, start = performance.now();
+    const frame = (now) => {
+      const t = (now - start) * speed;
+      ictx.clearRect(0, 0, stageW, stageH);
+      Render.drawAll(ictx, pts, settings, k, t);
+      if (t < T) {
+        // Current pen position; orange while the pen is in the air.
+        let i = 0;
+        while (i + 1 < pts.length && pts[i + 1][C.t] <= t) i++;
+        const q = pts[i];
+        ictx.save();
+        ictx.strokeStyle = q[C.phase] === PHASE.HOVER || q[C.phase] === PHASE.UP ? '#e0892f' : '#2f5bd3';
+        ictx.lineWidth = 1.5;
+        ictx.beginPath(); ictx.arc(q[C.x], q[C.y], 7, 0, 2 * Math.PI); ictx.stroke();
+        ictx.restore();
+        replayId = requestAnimationFrame(frame);
+      } else {
+        replayId = null;
+      }
+    };
+    replayId = requestAnimationFrame(frame);
+  }
+
+  function stopReplay() {
+    if (replayId) cancelAnimationFrame(replayId);
+    replayId = null;
+    replayShown = false;
+  }
+
+  // ---------------------------------------------------------------- prompts
+  const parsePrompts = (text) =>
+    text.replace(/^﻿/, '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+
+  function updateCounter() {
+    const reps = Math.max(1, Math.round(settings.repeats));
+    const n = state.prompts.length;
+    let txt = '';
+    if (n) txt = state.promptIndex >= n ? `done (${n}/${n})` : `${state.promptIndex + 1} / ${n}`;
+    if (reps > 1) txt += `${txt ? ' · ' : ''}rep ${state.repeatCount + 1}/${reps}`;
+    $('counter').textContent = txt;
+    $('prompt-info').textContent = n ? `${n} prompts` : 'no list – free input';
+  }
+
+  function showPrompt() {
+    if (state.prompts.length) {
+      $('prompt').value = state.prompts[state.promptIndex] ?? '';
+      if (state.promptIndex >= state.prompts.length) toast('All prompts done ✓', 3000);
+    }
+    updateCounter();
+  }
+
+  function setPromptList(text, resetIndex) {
+    state.prompts = parsePrompts(text);
+    if (resetIndex) { state.promptIndex = 0; state.repeatCount = 0; }
+    state.promptIndex = Math.min(state.promptIndex, state.prompts.length);
+    showPrompt();
+    persistState();
+  }
+
+  function loadPromptFile(file) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      $('prompt-list').value = reader.result;
+      setPromptList(reader.result, true);
+      toast(`Loaded ${state.prompts.length} prompts from ${file.name}`);
+    };
+    reader.onerror = () => toast(`Could not read ${file.name}`);
+    reader.readAsText(file, 'utf-8');
+  }
+
+  // ---------------------------------------------------------------- output
+  function download(blob, name) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  }
+
+  // JSON with indentation, but arrays of numbers/strings (e.g. one point) on a single line.
+  function toJson(value, indent = '') {
+    const inner = indent + '  ';
+    if (Array.isArray(value)) {
+      if (value.every((v) => v === null || typeof v !== 'object')) return JSON.stringify(value);
+      if (!value.length) return '[]';
+      return `[\n${value.map((v) => inner + toJson(v, inner)).join(',\n')}\n${indent}]`;
+    }
+    if (value && typeof value === 'object') {
+      const entries = Object.entries(value).filter(([, v]) => v !== undefined);
+      if (!entries.length) return '{}';
+      return `{\n${entries.map(([k, v]) => `${inner}${JSON.stringify(k)}: ${toJson(v, inner)}`).join(',\n')}\n${indent}}`;
+    }
+    return JSON.stringify(value) ?? 'null';
+  }
+  const jsonBlob = (data) => new Blob([toJson(data) + '\n'], { type: 'application/json' });
+
+  function sessionHeader() {
+    const { nextSeq, environment: env, ...session } = state.session;
+    return {
+      format: 'shorthand-recorder',
+      version: 2,
+      exportedAt: new Date().toISOString(),
+      session,
+      environment: env ?? environment(),
+      units: {
+        t: 'ms since the first pen-down of the sample',
+        x_y: 'CSS px from the top-left corner of the writing field, y downwards; mm = px / canvas.pxPerMm',
+        pressure: '0..1',
+        tilt_twist: 'degrees',
+        guides: 'mm from the top of the writing field; helper line of level l lies l * levelMm above the baseline',
+      },
+      columns: COLS,
+      phases: { 0: 'down', 1: 'move', 2: 'up', 3: 'hover' },
+    };
+  }
+
+  // Writes to the output folder if one is chosen, otherwise downloads.
+  async function saveOutput(name, blob) {
+    if (state.dirHandle) {
+      try {
+        await writeFile(name, blob);
+        toast(`Saved ${name} in “${state.dirHandle.name}”`, 3000);
+        return;
+      } catch (err) {
+        console.error(err);
+        toast(`Writing to the output folder failed (${err.message}) – downloading instead`, 5000);
+      }
+    }
+    download(blob, name);
+  }
+
+  function exportJson() {
+    if (!state.samples.length) { toast('No saved samples yet'); return; }
+    saveOutput(`${state.session.id}_all.json`, jsonBlob({ ...sessionHeader(), samples: state.samples }));
+  }
+
+  function csvCell(v) {
+    const s = String(v ?? '');
+    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  }
+
+  function exportCsv() {
+    if (!state.samples.length) { toast('No saved samples yet'); return; }
+    const out = ['sample_id,writer_id,prompt,t_ms,x_px,y_px,x_mm,y_mm,pressure,tilt_x,tilt_y,twist,buttons,phase,stroke'];
+    for (const s of state.samples) {
+      const k = s.canvas.pxPerMm;
+      const pre = [s.id, s.writerId, s.prompt].map(csvCell).join(',');
+      for (const q of s.points) {
+        out.push(`${pre},${[q[C.t], q[C.x], q[C.y], round(q[C.x] / k, 4), round(q[C.y] / k, 4),
+          q[C.pressure], q[C.tiltX], q[C.tiltY], q[C.twist], q[C.buttons], q[C.phase], q[C.stroke]].join(',')}`);
+      }
+    }
+    saveOutput(`${state.session.id}_all.csv`, new Blob([out.join('\n') + '\n'], { type: 'text/csv' }));
+  }
+
+  async function exportPng() {
+    const src = cur.strokes
+      ? { points: cur.points, id: `${state.session.id}_current` }
+      : state.samples[state.samples.length - 1];
+    if (!src) { toast('Nothing to export'); return; }
+    const k = pxPerMm(), sc = settings.pngScale;
+    let x0 = 0, y0 = 0, w = stageW, h = stageH;
+    if (settings.pngCrop) {
+      const b = Render.bbox(src.points), m = (3 + settings.widthMm) * k;
+      x0 = Math.max(0, b.x0 - m); y0 = Math.max(0, b.y0 - m);
+      w = Math.min(stageW, b.x1 + m) - x0; h = Math.min(stageH, b.y1 + m) - y0;
+    }
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(w * sc));
+    c.height = Math.max(1, Math.round(h * sc));
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.setTransform(sc, 0, 0, sc, -x0 * sc, -y0 * sc);
+    if (settings.pngGuides) paintGuides(ctx, geometry(), stageW, k);
+    Render.drawAll(ctx, src.points, settings, k);
+    const blob = await new Promise((resolve) => c.toBlob(resolve, 'image/png'));
+    await saveOutput(`${src.id}.png`, blob);
+  }
+
+  async function writeFile(name, data) {
+    const fh = await state.dirHandle.getFileHandle(name, { create: true });
+    const w = await fh.createWritable();
+    await w.write(data);
+    await w.close();
+  }
+
+  async function writeSessionFile() {
+    const data = {
+      ...sessionHeader(),
+      samples: state.samples.map((s) => ({ id: s.id, prompt: s.prompt, file: `${s.id}.json` })),
+    };
+    await writeFile(`${state.session.id}_session.json`, jsonBlob(data));
+  }
+
+  async function writeToFolder(sample) {
+    if (!state.dirHandle) return;
+    try {
+      await writeFile(`${sample.id}.json`, jsonBlob(sample));
+      await writeSessionFile();
+    } catch (err) {
+      console.error(err);
+      toast(`Writing to the output folder failed: ${err.message}`, 6000);
+    }
+  }
+
+  async function chooseFolder() {
+    try {
+      state.dirHandle = await window.showDirectoryPicker({ id: 'shorthand-recorder', mode: 'readwrite' });
+    } catch (err) {
+      if (err.name !== 'AbortError') toast(`Could not open folder: ${err.message}`, 5000);
+      return;
+    }
+    try {
+      for (const s of state.samples) await writeFile(`${s.id}.json`, jsonBlob(s));
+      await writeSessionFile();
+      $('folder-info').textContent = `Samples and exports go to “${state.dirHandle.name}”`;
+      toast(`Output folder: ${state.dirHandle.name}` + (state.samples.length ? ` (${state.samples.length} samples written)` : ''));
+    } catch (err) {
+      toast(`Writing to the output folder failed: ${err.message}`, 6000);
+    }
+    updateStatus();
+  }
+
+  // ---------------------------------------------------------------- session & list
+  function fillSessionInputs() {
+    $('writer').value = state.session.writerId;
+    $('system').value = state.session.system;
+    $('notes').value = state.session.notes;
+    $('session-id').textContent = state.session.id;
+  }
+
+  async function newSession() {
+    const n = state.samples.length;
+    if (!discardOk()) return;
+    if (n && !confirm(`Start a new session?\n\nThe ${n} saved samples of this session will be removed from the browser autosave. ` +
+      'Export them first, unless they are already in the output folder.')) return;
+    state.session = newSessionObj(state.session.system);
+    state.samples = [];
+    state.promptIndex = 0;
+    state.repeatCount = 0;
+    cur = newCurrent();
+    if (storeOk) { try { await Store.clearSamples(); } catch (err) { autosaveFailed(err); } }
+    fillSessionInputs(); showPrompt(); renderSampleList(); redraw(); updateStatus(); persistState();
+    toast(`New session ${state.session.id}`);
+  }
+
+  async function deleteSample(s) {
+    if (!confirm(`Delete sample #${s.seq} (${s.prompt || 'no prompt'})?` +
+      (state.dirHandle ? '\nIts file in the output folder is kept.' : ''))) return;
+    state.samples = state.samples.filter((x) => x !== s);
+    renderSampleList(); updateStatus();
+    if (storeOk) { try { await Store.deleteSample(s.id); } catch (err) { autosaveFailed(err); } }
+    if (state.dirHandle) { try { await writeSessionFile(); } catch { /* reported on next write */ } }
+  }
+
+  function renderSampleList() {
+    const ol = $('sample-list');
+    ol.replaceChildren();
+    for (const s of [...state.samples].reverse()) {
+      const li = document.createElement('li');
+      const name = document.createElement('span');
+      name.textContent = `#${s.seq}  ${s.prompt || '(no prompt)'}`;
+      name.title = s.prompt;
+      const meta = document.createElement('small');
+      meta.textContent = `${s.stats.nStrokes} strokes · ${s.stats.nPoints} pts · ${(s.stats.durationMs / 1000).toFixed(1)} s`;
+      const del = document.createElement('button');
+      del.className = 'mini';
+      del.textContent = '✕';
+      del.title = 'Delete this sample';
+      del.addEventListener('click', () => deleteSample(s));
+      li.append(name, meta, del);
+      ol.append(li);
+    }
+    $('sample-count').textContent = state.samples.length;
+  }
+
+  function updateStatus() {
+    const st = stats(cur.points);
+    const parts = [`Session ${state.session.id}`, `writer ${state.session.writerId || '—'}`, `${state.samples.length} saved`];
+    if (cur.strokes) parts.push(`current: ${st.nStrokes} strokes, ${st.nPoints} points`);
+    const rate = st.rateHz ?? state.samples[state.samples.length - 1]?.stats.rateHz;
+    if (rate) parts.push(`pen rate ≈ ${rate} Hz`);
+    parts.push(storeOk ? 'autosave on' : 'AUTOSAVE OFF');
+    parts.push(state.dirHandle ? `folder: ${state.dirHandle.name}` : 'no output folder');
+    parts.push(`v${APP_VERSION}`);
+    $('status').textContent = parts.join('  ·  ');
+  }
+
+  let toastTimer = null;
+  function toast(msg, ms = 1800) {
+    const t = $('toast');
+    t.textContent = msg;
+    t.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { t.hidden = true; }, ms);
+  }
+
+  // ---------------------------------------------------------------- UI wiring
+  function bindUI() {
+    $('btn-next').addEventListener('click', saveAndNext);
+    $('btn-clear').addEventListener('click', clearCurrent);
+    $('btn-undo').addEventListener('click', undo);
+    $('btn-replay').addEventListener('click', startReplay);
+    $('btn-skip').addEventListener('click', skip);
+    $('btn-back').addEventListener('click', back);
+    $('btn-panel').addEventListener('click', () => document.body.classList.toggle('panel-hidden'));
+
+    $('prompt').addEventListener('input', persistState);
+    $('prompt-list').addEventListener('input', (e) => setPromptList(e.target.value, false));
+    $('btn-load').addEventListener('click', () => $('file-prompts').click());
+    $('file-prompts').addEventListener('change', (e) => {
+      if (e.target.files[0]) loadPromptFile(e.target.files[0]);
+      e.target.value = '';
+    });
+
+    const sessionField = (id, key) => $(id).addEventListener('input', (e) => {
+      state.session[key] = e.target.value;
+      updateStatus();
+      persistState();
+    });
+    sessionField('writer', 'writerId');
+    sessionField('system', 'system');
+    sessionField('notes', 'notes');
+    $('btn-new-session').addEventListener('click', newSession);
+
+    // Calibration: the ruler is drawn as 100 mm; if it measures m mm, the assumed
+    // display width is off by the factor m / 100.
+    $('btn-calib').addEventListener('click', () => {
+      const measured = parseFloat($('calib-measured').value);
+      if (!(measured > 10)) { toast('Enter the measured length of the red ruler in mm'); return; }
+      settings.displayWidthMm = round(settings.displayWidthMm * measured / 100, 2);
+      settings.showRuler = true;
+      $('calib-measured').value = '';
+      saveSettings(); syncInputs(); drawGuides(); redraw();
+      toast(`Calibrated: display width ${settings.displayWidthMm} mm – the ruler should now measure 100 mm`, 4000);
+    });
+
+    $('btn-reset-render').addEventListener('click', () => {
+      for (const k of RENDER_KEYS) settings[k] = DEFAULTS[k];
+      saveSettings(); syncInputs(); redraw();
+    });
+
+    if (window.showDirectoryPicker) $('btn-folder').addEventListener('click', chooseFolder);
+    else $('folder-info').textContent = 'Writing to a folder needs Chrome or Edge – use Export instead.';
+    $('btn-folder').disabled = !window.showDirectoryPicker;
+    $('btn-export-json').addEventListener('click', exportJson);
+    $('btn-export-csv').addEventListener('click', exportCsv);
+    $('btn-export-png').addEventListener('click', exportPng);
+
+    // Keyboard shortcuts (can be mapped to the Cintiq ExpressKeys).
+    document.addEventListener('keydown', (e) => {
+      const tag = e.target.tagName;
+      if (e.key === 'Enter' && e.target.id === 'prompt') { e.preventDefault(); saveAndNext(); return; }
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.altKey || e.metaKey) return;
+      const key = e.key.toLowerCase();
+      const actions = {
+        enter: saveAndNext, n: saveAndNext, c: clearCurrent, delete: clearCurrent, z: undo,
+        r: startReplay, s: skip, b: back, h: () => document.body.classList.toggle('panel-hidden'),
+      };
+      if (e.ctrlKey && key !== 'z') return;
+      if (actions[key]) { e.preventDefault(); actions[key](); }
+    });
+
+    window.addEventListener('beforeunload', (e) => {
+      if (cur.strokes > 0) e.preventDefault();
+    });
+    new ResizeObserver(resize).observe(stage);
+    window.addEventListener('resize', resize);
+  }
+
+  // ---------------------------------------------------------------- start
+  async function init() {
+    syncInputs();
+    bindSettings();
+    bindUI();
+    let restored = null;
+    try {
+      restored = await Store.getKV('state');
+      state.samples = (await Store.getAllSamples()).sort((a, b) => a.seq - b.seq);
+    } catch (err) {
+      storeOk = false;
+      console.error(err);
+      toast('Autosave not available in this browser – export regularly or use an output folder.', 6000);
+    }
+    if (restored && restored.session) {
+      state.session = restored.session;
+      $('prompt-list').value = restored.promptsText || '';
+      state.prompts = parsePrompts($('prompt-list').value);
+      state.promptIndex = Math.min(restored.promptIndex || 0, state.prompts.length);
+      state.repeatCount = restored.repeatCount || 0;
+      showPrompt();
+      $('prompt').value = restored.promptValue ?? $('prompt').value;
+      if (state.samples.length) toast(`Restored session ${state.session.id} with ${state.samples.length} samples`, 3000);
+    } else {
+      state.session = newSessionObj();
+      state.samples = [];
+      persistState();
+    }
+    fillSessionInputs();
+    renderSampleList();
+    updateCounter();
+    resize();
+    updateStatus();
+  }
+
+  init();
+})();

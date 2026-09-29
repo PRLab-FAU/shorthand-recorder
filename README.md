@@ -1,0 +1,159 @@
+# Shorthand Recorder
+
+Browser tool for recording online handwriting (Gabelsberger shorthand) on a Wacom Cintiq 16.
+It records x, y, time, pressure, tilt and hover for every pen sample. Rendering (pen width,
+nib type, …) is adjustable and only affects display/export; the raw data is always stored.
+
+No build step, no dependencies. Runs on Windows and Linux.
+
+## Start
+
+Use **Chrome, Chromium or Edge** (writing to an output folder only works there).
+
+- Simplest: open `index.html` directly in the browser.
+- Or serve it locally:
+  ```bash
+  python3 -m http.server 8765 --directory .
+  ```
+  and open <http://127.0.0.1:8765>.
+
+Put the browser window on the Cintiq and press F11 for full screen.
+
+## Tablet setup
+
+**Windows**
+- Wacom Center → pen settings: keep **Windows Ink enabled** (browsers receive the pen through it).
+- Windows Settings → Bluetooth & devices → Pen & Windows Ink: turn off "press and hold to right-click" and flicks.
+- Keep the **pressure curve at its default** for all sessions – otherwise pressure (and thus the shading of the strokes) is not comparable across the dataset.
+- Map the pen to the Cintiq display.
+
+**Linux**
+- Check that the tablet is recognised: `libwacom-list-local-devices`, and `sudo libinput debug-events` should show tablet-tool events with pressure.
+
+**ExpressKeys**: map them to the keyboard shortcuts below (e.g. `N` = save & next, `Z` = undo).
+
+## Calibration
+
+Under *Calibration*, enable the 100 mm ruler (bottom left of the writing field), measure it on
+the Cintiq with a physical ruler, enter the measured length and press *Apply*. The app then
+corrects the assumed display width (`width × measured / 100`), and the ruler is exactly
+100 mm long – measure again to check. The display width converts pixels to mm and sets the
+physical size of the guide lines. Default: 344.2 mm (active width of the Cintiq 16).
+Recalibrate when the display resolution, OS scaling or browser zoom changes.
+
+## Workflow
+
+1. *Session*: enter a writer ID (the shorthand system is preset to Gabelsberger).
+2. *Prompts*: type one prompt per line or load a `.txt` file (UTF‑8, one sample per row).
+   Without a list, type the prompt directly into the big field at the top.
+   *Repetitions per prompt* lets each prompt be written several times.
+3. *Output*: choose an output folder – every sample is written as a JSON file right after saving.
+   Additionally the session is autosaved in the browser (IndexedDB) and restored after a reload.
+   *Export JSON / CSV / PNG* also write into that folder (without a folder they are downloaded).
+4. Write, then **Save & Next**. **Undo** removes the last stroke, **Clear** everything,
+   **Skip** moves on without saving, **Replay** shows the writing with the original timing
+   (pen-up movement shown as an orange ring).
+
+Hide the settings panel (⚙ or `H`) while participants write.
+
+| Key | Action |
+|---|---|
+| `Enter` / `N` | Save & next (Enter also works in the prompt field) |
+| `Z` / `Ctrl+Z` | Undo last stroke |
+| `C` / `Delete` | Clear |
+| `R` | Replay |
+| `S` / `B` | Skip / back |
+| `H` | Show/hide settings |
+
+Only pen input is accepted by default (palm and mouse are ignored); for testing without a
+tablet enable *Accept mouse / touch*. The eraser end is ignored.
+
+## Data format
+
+All files go to the output folder (if one is chosen), otherwise they are downloaded:
+
+| File | Content |
+|---|---|
+| `<session>_<seq>.json` | one sample, written immediately on *Save & Next* |
+| `<session>_session.json` | session metadata, units, column meaning, index of all samples (updated on every save) |
+| `<session>_all.json` / `_all.csv` | *Export JSON / CSV*: the whole session in one file |
+| `<sample>.png` | *Export PNG*: current writing (or last saved sample) with the current rendering |
+
+JSON is indented, with one pen sample per line. Things that are the same for the whole session
+(shorthand system, browser/screen, units, meaning of the columns) are only stored in the session
+file; each sample keeps what can vary between samples:
+
+```jsonc
+{
+  "id": "S20260928-141500_0001",
+  "seq": 1,
+  "sessionId": "S20260928-141500",
+  "writerId": "W01",
+  "prompt": "Haus",
+  "listPrompt": "Hause",     // only present if the label was edited and differs from the list
+  "promptIndex": 0,          // null without prompt list
+  "repetition": 1,
+  "recordedAt": "2026-09-28T14:15:03.120Z",
+  "canvas": { "widthPx": 1900, "heightPx": 1250, "pxPerMm": 7.4375, "devicePixelRatio": 1 },
+  "guides": { "baselinesMm": [24, 59, 94], "helperLevels": [2, 1, -1], "levelMm": 6 },
+  "render": { "nib": "pointed", "widthMm": 0.8, … },   // what the writer saw while writing
+  "stats": { "nPoints": 812, "nStrokes": 4, "nHover": 95, "durationMs": 3120, "medianDtMs": 5, "rateHz": 200 },
+  "columns": ["t","x","y","pressure","tiltX","tiltY","twist","buttons","phase","stroke"],
+  "points": [
+    [0,412.5,170.25,0.3121,12,-8,0,1,0,0],
+    …
+  ]
+}
+```
+
+Guide lines are given in mm from the top of the writing field: a helper line of level `l` lies
+`l × levelMm` above its baseline (negative = below). In px: `mm × canvas.pxPerMm`.
+
+| Column | Meaning |
+|---|---|
+| `t` | ms since the first pen-down of the sample (browser event timestamp) |
+| `x`, `y` | CSS px, origin top-left of the writing field, y downwards; mm = px / `pxPerMm` |
+| `pressure` | 0…1 (normalised by the browser) |
+| `tiltX`, `tiltY` | degrees, −90…90 |
+| `twist` | degrees (0 for pens without rotation sensor) |
+| `buttons` | pointer button bitmask (1 = tip, 2 = barrel button) |
+| `phase` | 0 = down, 1 = move, 2 = up, 3 = hover |
+| `stroke` | stroke index (0, 1, …); −1 for hover points |
+
+Points are chronological. Hover is recorded between strokes (after the first pen-down).
+`stats` is derived from `points` and only there for convenience.
+The CSV export is a long table (one row per pen sample) with `sample_id`, `writer_id`,
+`prompt` and the same values plus `x_mm`, `y_mm`.
+
+Check `stats.rateHz` (also shown in the status bar): it should be close to the tablet's report
+rate. A much lower value means samples are lost somewhere.
+
+## Rendering
+
+- **Pointed pen** – width follows pressure: `width = max · (min + (1−min) · pressure^γ)`.
+- **Broad nib** – a nib of fixed angle is swept along the path, width depends on direction
+  (optionally scaled by pressure).
+- **Monoline** – constant width.
+- **Smoothing** – moving average over n points (display only).
+
+PNG export uses the current settings (optionally cropped, with lines, 1–4× resolution).
+
+## Deployment (Firebase Hosting)
+
+The app is static; hosting only serves the code – recordings never leave the user's PC.
+
+```bash
+firebase deploy --only hosting --project <project-id>
+```
+
+`firebase.json` sets `Cache-Control: no-cache`, so a reload always picks up the latest version.
+Bump `APP_VERSION` in `js/app.js` for every deployed change (it is stored in each sample).
+Note: the browser autosave belongs to the site address – data autosaved under `file://` or
+another URL is not visible on the hosted version (files in the output folder are unaffected).
+
+## Files
+
+- `index.html`, `css/style.css`
+- `js/app.js` – UI, recording, saving/export
+- `js/render.js` – stroke rendering
+- `js/storage.js` – IndexedDB autosave

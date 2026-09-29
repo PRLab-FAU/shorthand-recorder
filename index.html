@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shorthand Recorder</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header id="topbar">
+    <div class="prompt-wrap">
+      <input id="prompt" type="text" placeholder="Type the letter / word / sentence to write…"
+             autocomplete="off" spellcheck="false" aria-label="Prompt">
+      <span id="counter" class="counter"></span>
+    </div>
+    <div class="toolbar">
+      <button id="btn-back" title="Previous prompt (B)">◀ Back</button>
+      <button id="btn-skip" title="Next prompt without saving (S)">Skip</button>
+      <span class="sep"></span>
+      <button id="btn-undo" title="Undo last stroke (Z)">Undo</button>
+      <button id="btn-clear" title="Clear the writing (C)">Clear</button>
+      <button id="btn-replay" title="Replay with original timing (R)">Replay</button>
+      <span class="sep"></span>
+      <button id="btn-next" class="primary" title="Save and go to the next sample (Enter / N)">Save &amp; Next ▶</button>
+      <button id="btn-panel" class="icon" title="Show / hide settings (H)" aria-label="Settings">⚙</button>
+    </div>
+  </header>
+
+  <main>
+    <div id="stage">
+      <canvas id="guides"></canvas>
+      <canvas id="ink"></canvas>
+      <div id="toast" hidden></div>
+    </div>
+
+    <aside id="panel">
+      <details open>
+        <summary>Session</summary>
+        <div class="field"><label for="writer">Writer ID</label><input id="writer" type="text" placeholder="e.g. W01"></div>
+        <div class="field"><label for="system">Shorthand system</label><input id="system" type="text"></div>
+        <div class="field col"><label for="notes">Notes</label><textarea id="notes" rows="2" placeholder="Pen, conditions, …"></textarea></div>
+        <p class="info">Session <code id="session-id"></code></p>
+        <button id="btn-new-session" class="small">New session…</button>
+      </details>
+
+      <details open>
+        <summary>Prompts</summary>
+        <div class="field col">
+          <label for="prompt-list">One sample per line (or type directly in the top field)</label>
+          <textarea id="prompt-list" rows="7" spellcheck="false"></textarea>
+        </div>
+        <div class="row">
+          <button id="btn-load" class="small">Load .txt…</button>
+          <input id="file-prompts" type="file" accept=".txt,text/plain" hidden>
+          <span id="prompt-info" class="info"></span>
+        </div>
+        <div class="field"><label for="s-repeats">Repetitions per prompt</label><input id="s-repeats" type="number" min="1" max="50" step="1" data-setting="repeats"></div>
+      </details>
+
+      <details open>
+        <summary>Rendering</summary>
+        <p class="info">Changes only the display and PNG export – the recorded data stays raw.</p>
+        <div class="field"><label for="s-nib">Nib</label>
+          <select id="s-nib" data-setting="nib">
+            <option value="pointed">Pointed pen (pressure → width)</option>
+            <option value="broad">Broad nib (direction → width)</option>
+            <option value="monoline">Monoline (constant width)</option>
+          </select>
+        </div>
+        <div class="field range"><label for="s-width">Max. width (mm)</label><output data-for="widthMm"></output>
+          <input id="s-width" type="range" min="0.1" max="4" step="0.05" data-setting="widthMm"></div>
+        <div class="field range not-mono"><label for="s-min">Min. width (fraction)</label><output data-for="minRatio"></output>
+          <input id="s-min" type="range" min="0" max="1" step="0.01" data-setting="minRatio"></div>
+        <div class="field range not-mono"><label for="s-gamma">Pressure curve (γ; &lt;1 thicker, &gt;1 thinner)</label><output data-for="gamma"></output>
+          <input id="s-gamma" type="range" min="0.2" max="4" step="0.05" data-setting="gamma"></div>
+        <div class="field range only-broad"><label for="s-angle">Nib angle (°)</label><output data-for="nibAngle"></output>
+          <input id="s-angle" type="range" min="0" max="180" step="1" data-setting="nibAngle"></div>
+        <label class="check only-broad"><input type="checkbox" data-setting="broadPressure"> Pressure also scales broad nib</label>
+        <div class="field range"><label for="s-smooth">Smoothing (points)</label><output data-for="smoothing"></output>
+          <input id="s-smooth" type="range" min="0" max="10" step="1" data-setting="smoothing"></div>
+        <div class="field"><label for="s-color">Ink colour</label><input id="s-color" type="color" data-setting="color"></div>
+        <button id="btn-reset-render" class="small">Reset rendering</button>
+      </details>
+
+      <details>
+        <summary>Writing field</summary>
+        <div class="field"><label for="s-rows">Rows</label><input id="s-rows" type="number" min="1" max="12" step="1" data-setting="rows"></div>
+        <div class="field"><label for="s-rowsp">Row spacing (mm)</label><input id="s-rowsp" type="number" min="5" max="150" step="0.5" data-setting="rowSpacingMm"></div>
+        <div class="field"><label for="s-level">Level height (mm)</label><input id="s-level" type="number" min="1" max="40" step="0.5" data-setting="levelMm"></div>
+        <div class="field"><label for="s-above">Helper lines above baseline</label><input id="s-above" type="number" min="0" max="5" step="1" data-setting="helpersAbove"></div>
+        <div class="field"><label for="s-below">Helper lines below baseline</label><input id="s-below" type="number" min="0" max="5" step="1" data-setting="helpersBelow"></div>
+        <div class="field"><label for="s-top">Top margin (mm)</label><input id="s-top" type="number" min="0" max="100" step="0.5" data-setting="marginTopMm"></div>
+        <label class="check"><input type="checkbox" data-setting="showGuides"> Show guide lines</label>
+        <label class="check"><input type="checkbox" data-setting="recordHover"> Record hover (pen in the air)</label>
+        <label class="check"><input type="checkbox" data-setting="allowMouse"> Accept mouse / touch (testing only)</label>
+      </details>
+
+      <details>
+        <summary>Calibration</summary>
+        <label class="check"><input type="checkbox" data-setting="showRuler"> Show 100 mm ruler</label>
+        <p class="info">Measure the red ruler (bottom left of the writing field) with a physical ruler and enter its real length:</p>
+        <div class="row">
+          <input id="calib-measured" type="number" min="10" max="400" step="0.5" placeholder="e.g. 98.5" aria-label="Measured length in mm">
+          <span class="info">mm</span>
+          <button id="btn-calib" class="small">Apply</button>
+        </div>
+        <p class="info">Afterwards the ruler is exactly 100 mm long; measure again to check.</p>
+        <div class="field"><label for="s-dispw">Display width (mm, computed)</label><input id="s-dispw" type="number" min="50" max="2000" step="0.1" data-setting="displayWidthMm"></div>
+        <p class="info" id="calib-info"></p>
+      </details>
+
+      <details open>
+        <summary>Output</summary>
+        <div class="row" id="folder-row">
+          <button id="btn-folder" class="small">Choose output folder…</button>
+          <span id="folder-info" class="info">Each sample is saved there as JSON immediately; exports go there too.</span>
+        </div>
+        <div class="row">
+          <button id="btn-export-json" class="small">Export JSON</button>
+          <button id="btn-export-csv" class="small">Export CSV</button>
+          <button id="btn-export-png" class="small">Export PNG</button>
+        </div>
+        <div class="row">
+          <label class="check inline"><input type="checkbox" data-setting="pngCrop"> Crop PNG</label>
+          <label class="check inline"><input type="checkbox" data-setting="pngGuides"> Lines in PNG</label>
+          <select data-setting="pngScale" aria-label="PNG scale">
+            <option value="1">1×</option><option value="2">2×</option><option value="4">4×</option>
+          </select>
+        </div>
+        <div class="field"><label for="s-speed">Replay speed</label>
+          <select id="s-speed" data-setting="replaySpeed">
+            <option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option>
+          </select>
+        </div>
+        <h4>Saved samples (<span id="sample-count">0</span>)</h4>
+        <ol id="sample-list" reversed></ol>
+      </details>
+    </aside>
+  </main>
+
+  <footer id="status"></footer>
+
+  <script src="js/storage.js"></script>
+  <script src="js/render.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,13 @@
+# Firebase deploy cache
+.firebase/
+firebase-debug.log
+
+# Local tooling
+.claude/
+
+# Never commit recordings (participant data)
+recordings/
+data/
+S*_*.json
+S*_*.csv
+S*_*.png
