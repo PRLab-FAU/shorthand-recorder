@@ -23,7 +23,10 @@ Put the browser window on the Cintiq and press F11 for full screen.
 
 **Windows**
 - Wacom Center → pen settings: keep **Windows Ink enabled** (browsers receive the pen through it).
-- Windows Settings → Bluetooth & devices → Pen & Windows Ink: turn off "press and hold to right-click" and flicks.
+- Optional: turn off press-and-hold for right-click. It is in the classic Control Panel dialog
+  (`Win+R` → `control.exe /name Microsoft.PenAndTouch`; German: "Stift- und Fingereingabe"
+  → Stiftoptionen → "Gedrückt halten" → Einstellungen). The recorder already suppresses the
+  context menu, so this is only needed if holding the pen still disturbs writing.
 - Keep the **pressure curve at its default** for all sessions – otherwise pressure (and thus the shading of the strokes) is not comparable across the dataset.
 - Map the pen to the Cintiq display.
 
