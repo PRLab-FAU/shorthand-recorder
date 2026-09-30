@@ -59,6 +59,31 @@ Recalibrate when the display resolution, OS scaling or browser zoom changes.
 
 Hide the settings panel (⚙ or `H`) while participants write.
 
+### Correcting saved samples
+
+Click **Edit** next to a sample in *Saved samples*. The writing field gets an orange frame and
+the sample is shown:
+
+- change the label in the prompt field,
+- **Undo** removes strokes from the end,
+- **Clear**, then write the sample again (re-recording, new timing),
+
+then **Save changes** (or `Enter`); **Cancel** (or `Esc`) discards the changes. The corrected
+sample keeps its id, file name and prompt position; its file is overwritten and it gets an
+`editedAt` timestamp. Adding strokes to an old recording is not possible (they would have no
+valid timing) – clear and re-record instead.
+
+### Loading a session
+
+- **Load from folder…** – pick the output folder; if it contains several sessions, choose one.
+  All samples, the prompt list and the progress are restored and the folder becomes the output
+  folder again, so recording simply continues.
+- **Load from file…** – load an `…_all.json` export (then choose an output folder to keep saving files).
+
+Only samples listed in `…_session.json` are loaded, so deleted samples do not come back.
+
+### Keyboard shortcuts
+
 | Key | Action |
 |---|---|
 | `Enter` / `N` | Save & next (Enter also works in the prompt field) |
@@ -67,6 +92,7 @@ Hide the settings panel (⚙ or `H`) while participants write.
 | `R` | Replay |
 | `S` / `B` | Skip / back |
 | `H` | Show/hide settings |
+| `Esc` | Cancel editing a saved sample |
 
 Only pen input is accepted by default (palm and mouse are ignored); for testing without a
 tablet enable *Accept mouse / touch*. The eraser end is ignored.
@@ -78,7 +104,7 @@ All files go to the output folder (if one is chosen), otherwise they are downloa
 | File | Content |
 |---|---|
 | `<session>_<seq>.json` | one sample, written immediately on *Save & Next* |
-| `<session>_session.json` | session metadata, units, column meaning, index of all samples (updated on every save) |
+| `<session>_session.json` | session metadata, units, column meaning, prompt list and progress, index of all samples (updated on every save) |
 | `<session>_all.json` / `_all.csv` | *Export JSON / CSV*: the whole session in one file |
 | `<sample>.png` | *Export PNG*: current writing (or last saved sample) with the current rendering |
 
@@ -96,6 +122,7 @@ file; each sample keeps what can vary between samples:
   "listPrompt": "Hause",     // only present if the label was edited and differs from the list
   "promptIndex": 0,          // null without prompt list
   "repetition": 1,
+  "editedAt": "…",           // only present if the sample was corrected
   "recordedAt": "2026-09-28T14:15:03.120Z",
   "canvas": { "widthPx": 1900, "heightPx": 1250, "pxPerMm": 7.4375, "devicePixelRatio": 1 },
   "guides": { "baselinesMm": [24, 59, 94], "helperLevels": [2, 1, -1], "levelMm": 6 },

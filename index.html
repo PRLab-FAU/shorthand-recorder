@@ -21,6 +21,7 @@
       <button id="btn-clear" title="Clear the writing (C)">Clear</button>
       <button id="btn-replay" title="Replay with original timing (R)">Replay</button>
       <span class="sep"></span>
+      <button id="btn-cancel" title="Stop editing without saving (Esc)" hidden>Cancel</button>
       <button id="btn-next" class="primary" title="Save and go to the next sample (Enter / N)">Save &amp; Next ▶</button>
       <button id="btn-panel" class="icon" title="Show / hide settings (H)" aria-label="Settings">⚙</button>
     </div>
@@ -40,7 +41,12 @@
         <div class="field"><label for="system">Shorthand system</label><input id="system" type="text"></div>
         <div class="field col"><label for="notes">Notes</label><textarea id="notes" rows="2" placeholder="Pen, conditions, …"></textarea></div>
         <p class="info">Session <code id="session-id"></code></p>
-        <button id="btn-new-session" class="small">New session…</button>
+        <div class="row">
+          <button id="btn-new-session" class="small">New session…</button>
+          <button id="btn-load-folder" class="small" title="Load a session from its output folder and continue there">Load from folder…</button>
+          <button id="btn-load-file" class="small" title="Load a session from an “…_all.json” export">Load from file…</button>
+          <input id="file-session" type="file" accept=".json,application/json" hidden>
+        </div>
       </details>
 
       <details open>
@@ -140,6 +146,12 @@
   </main>
 
   <footer id="status"></footer>
+
+  <dialog id="chooser">
+    <h3 id="chooser-title"></h3>
+    <div id="chooser-list"></div>
+    <button id="chooser-cancel" class="small">Cancel</button>
+  </dialog>
 
   <script src="js/storage.js"></script>
   <script src="js/render.js"></script>

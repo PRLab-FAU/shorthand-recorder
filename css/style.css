@@ -144,7 +144,26 @@ code { font-size: 12px; }
 }
 #sample-list li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #sample-list li small { grid-column: 1; color: var(--muted); }
-#sample-list li button { grid-column: 2; grid-row: 1 / span 2; }
+#sample-list li .btns { grid-column: 2; grid-row: 1 / span 2; display: flex; gap: 4px; }
+#sample-list li.current { background: #fff4e5; }
+
+/* ---- correcting a saved sample ---- */
+body.editing #btn-back, body.editing #btn-skip { display: none; }
+body.editing #stage { border: 2px solid #e0892f; }
+body.editing .counter { color: #b8661a; font-weight: 600; }
+
+dialog {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 16px 18px;
+  min-width: 280px;
+  max-width: 90vw;
+  color: var(--text);
+}
+dialog::backdrop { background: rgba(20, 24, 33, 0.35); }
+dialog h3 { margin: 0 0 10px; font-size: 16px; }
+#chooser-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; max-height: 60vh; overflow: auto; }
+#chooser-list button { min-height: 40px; text-align: left; }
 
 /* ---- status bar ---- */
 #status {

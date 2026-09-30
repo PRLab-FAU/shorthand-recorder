@@ -2,7 +2,7 @@
 (() => {
   const { PHASE, COLS, C } = Render;
   // Bump on every deployed change; stored in each sample.
-  const APP_VERSION = '0.3.2';
+  const APP_VERSION = '0.4.0';
   const $ = (id) => document.getElementById(id);
   const round = (v, d) => { const f = 10 ** d; return Math.round(v * f) / f; };
   const pad = (n) => String(n).padStart(4, '0');
@@ -160,6 +160,8 @@
   let active = null;       // pen currently down: { id, stroke, last }
   let replayId = null;     // requestAnimationFrame id while replaying
   let replayShown = false; // canvas shows a replay instead of the current sample
+  // Correcting a saved sample: { sample, savedPrompt, reRecord, dirty }
+  let editing = null;
 
   function newSessionObj(system) {
     const d = new Date();
@@ -235,12 +237,18 @@
     if (active) return;
     if (!accept(e)) return;
     if (isEraser(e)) { hint('The eraser end is ignored – use Undo or Clear.'); return; }
+    if (editing && !editing.reRecord && cur.strokes > 0) {
+      // New strokes would have no valid timing relative to the old recording.
+      hint('Editing a saved sample: Undo removes strokes, Clear lets you write it again.');
+      return;
+    }
     e.preventDefault();
     if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
     if (replayId || replayShown) { stopReplay(); redraw(); }
     try { ink.setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
     inkRect = ink.getBoundingClientRect();
     active = { id: e.pointerId, stroke: cur.strokes++, last: null };
+    if (editing) editing.dirty = true;
     record(e, PHASE.DOWN, active.stroke);
     liveDraw();
     updateStatus();
@@ -302,22 +310,28 @@
 
   // Everything that is the same for the whole session (system, environment, column
   // meaning) lives in the session file; a sample only keeps what can vary per sample.
-  function buildSample() {
-    const seq = state.session.nextSeq++;
+  // The prompt list entry of a saved sample (null if it was typed freely).
+  const listEntryOf = (s) => s.listPrompt ?? (s.promptIndex != null ? s.prompt : null);
+
+  // `replaces`: saved sample that is re-recorded (keeps its id, prompt position, writer).
+  function buildSample(replaces = null) {
+    const seq = replaces ? replaces.seq : state.session.nextSeq++;
     const prompt = $('prompt').value.trim();
-    const listPrompt = state.prompts.length ? state.prompts[state.promptIndex] ?? null : null;
+    const listPrompt = replaces ? listEntryOf(replaces)
+      : state.prompts.length ? state.prompts[state.promptIndex] ?? null : null;
     state.session.environment = environment();
     return {
       id: `${state.session.id}_${pad(seq)}`,
       seq,
       sessionId: state.session.id,
-      writerId: state.session.writerId,
+      writerId: replaces ? replaces.writerId : state.session.writerId,
       prompt,
       // only when the label was edited and differs from the prompt list entry
       ...(listPrompt !== null && listPrompt !== prompt ? { listPrompt } : {}),
-      promptIndex: state.prompts.length ? state.promptIndex : null,
-      repetition: state.repeatCount + 1,
+      promptIndex: replaces ? replaces.promptIndex : state.prompts.length ? state.promptIndex : null,
+      repetition: replaces ? replaces.repetition : state.repeatCount + 1,
       recordedAt: new Date(cur.startEpoch).toISOString(),
+      ...(replaces ? { editedAt: new Date().toISOString() } : {}),
       appVersion: APP_VERSION,
       canvas: { widthPx: stageW, heightPx: stageH, pxPerMm: round(pxPerMm(), 5), devicePixelRatio: dpr },
       guides: geometry(),
@@ -331,6 +345,7 @@
   function clearCurrent() {
     if (active) return;
     cur = newCurrent();
+    if (editing) { editing.reRecord = true; editing.dirty = true; }
     redraw();
     updateStatus();
   }
@@ -343,12 +358,14 @@
     cur.points.length = cur.points.findIndex((q) => q[C.stroke] === last);
     cur.strokes = last;
     if (cur.strokes === 0) cur = newCurrent();
+    if (editing) { editing.dirty = true; if (cur.strokes === 0) editing.reRecord = true; }
     redraw();
     updateStatus();
   }
 
   async function saveAndNext() {
     if (active) return;
+    if (editing) { await saveEdit(); return; }
     if (cur.strokes === 0) { toast('Nothing written yet – use Skip to move on.'); return; }
     stopReplay();
     const sample = buildSample();
@@ -377,11 +394,67 @@
   }
 
   function discardOk() {
+    if (editing) return !editing.dirty || confirm(`Discard the changes to sample #${editing.sample.seq}?`);
     return cur.strokes === 0 || confirm('Discard the current (unsaved) writing?');
   }
 
-  function skip() {
+  // ---------------------------------------------------------------- correcting saved samples
+  function setEditUI() {
+    document.body.classList.toggle('editing', !!editing);
+    $('btn-next').textContent = editing ? 'Save changes ✓' : 'Save & Next ▶';
+    $('btn-cancel').hidden = !editing;
+    updateCounter();
+    renderSampleList();
+  }
+
+  function startEdit(sample) {
     if (active || !discardOk()) return;
+    stopReplay();
+    const savedPrompt = editing ? editing.savedPrompt : $('prompt').value;
+    editing = { sample, savedPrompt, reRecord: false, dirty: false };
+    const points = sample.points.map((q) => q.slice());
+    cur = { points, strokes: points.reduce((m, q) => Math.max(m, q[C.stroke] + 1), 0), t0: null, startEpoch: null };
+    $('prompt').value = sample.prompt;
+    setEditUI(); redraw(); updateStatus();
+    toast(`Editing #${sample.seq}: change the label, Undo strokes, or Clear and write again`, 4000);
+  }
+
+  function endEdit() {
+    $('prompt').value = editing.savedPrompt;
+    editing = null;
+    cur = newCurrent();
+    setEditUI(); redraw(); updateStatus(); persistState();
+  }
+
+  function cancelEdit() {
+    if (!editing || active || !discardOk()) return;
+    endEdit();
+  }
+
+  async function saveEdit() {
+    const old = editing.sample;
+    if (cur.strokes === 0) { toast('Nothing written – write the sample again, or delete it with ✕ in the list.', 4000); return; }
+    stopReplay();
+    let updated;
+    if (editing.reRecord) {
+      updated = buildSample(old);
+    } else {
+      // Label changes and removed strokes; the remaining data is kept as recorded.
+      const prompt = $('prompt').value.trim();
+      const listPrompt = listEntryOf(old);
+      updated = { ...old, prompt, points: cur.points, stats: stats(cur.points), editedAt: new Date().toISOString() };
+      delete updated.listPrompt;
+      if (listPrompt !== null && listPrompt !== prompt) updated.listPrompt = listPrompt;
+    }
+    state.samples = state.samples.map((s) => (s === old ? updated : s));
+    endEdit();
+    toast(`Updated #${updated.seq}${updated.prompt ? ` – ${updated.prompt}` : ''}`);
+    if (storeOk) { try { await Store.putSample(updated); } catch (err) { autosaveFailed(err); } }
+    await writeToFolder(updated);
+  }
+
+  function skip() {
+    if (active || editing || !discardOk()) return;
     state.repeatCount = 0;
     if (state.prompts.length) state.promptIndex = Math.min(state.promptIndex + 1, state.prompts.length);
     else $('prompt').value = '';
@@ -390,7 +463,7 @@
   }
 
   function back() {
-    if (active || !state.prompts.length || !discardOk()) return;
+    if (active || editing || !state.prompts.length || !discardOk()) return;
     state.repeatCount = 0;
     state.promptIndex = Math.max(0, state.promptIndex - 1);
     cur = newCurrent();
@@ -442,6 +515,10 @@
   function updateCounter() {
     const reps = Math.max(1, Math.round(settings.repeats));
     const n = state.prompts.length;
+    if (editing) {
+      $('counter').textContent = `editing #${editing.sample.seq}`;
+      return;
+    }
     let txt = '';
     if (n) txt = state.promptIndex >= n ? `done (${n}/${n})` : `${state.promptIndex + 1} / ${n}`;
     if (reps > 1) txt += `${txt ? ' · ' : ''}rep ${state.repeatCount + 1}/${reps}`;
@@ -505,13 +582,15 @@
   const jsonBlob = (data) => new Blob([toJson(data) + '\n'], { type: 'application/json' });
 
   function sessionHeader() {
-    const { nextSeq, environment: env, ...session } = state.session;
+    const { environment: env, ...session } = state.session;
     return {
       format: 'shorthand-recorder',
       version: 2,
       exportedAt: new Date().toISOString(),
       session,
       environment: env ?? environment(),
+      prompts: state.prompts,
+      progress: { promptIndex: state.promptIndex, repeatCount: state.repeatCount },
       units: {
         t: 'ms since the first pen-down of the sample',
         x_y: 'CSS px from the top-left corner of the writing field, y downwards; mm = px / canvas.pxPerMm',
@@ -565,7 +644,7 @@
 
   async function exportPng() {
     const src = cur.strokes
-      ? { points: cur.points, id: `${state.session.id}_current` }
+      ? { points: cur.points, id: editing ? editing.sample.id : `${state.session.id}_current` }
       : state.samples[state.samples.length - 1];
     if (!src) { toast('Nothing to export'); return; }
     const k = pxPerMm(), sc = settings.pngScale;
@@ -632,6 +711,123 @@
     updateStatus();
   }
 
+  // ---------------------------------------------------------------- loading sessions
+  // Small modal list to pick one of several options; resolves to the index or -1.
+  function choose(title, options) {
+    const dlg = $('chooser');
+    $('chooser-title').textContent = title;
+    const list = $('chooser-list');
+    list.replaceChildren();
+    return new Promise((resolve) => {
+      const done = (i) => { dlg.close(); resolve(i); };
+      options.forEach((label, i) => {
+        const b = document.createElement('button');
+        b.textContent = label;
+        b.addEventListener('click', () => done(i));
+        list.append(b);
+      });
+      $('chooser-cancel').onclick = () => done(-1);
+      dlg.oncancel = () => resolve(-1);
+      dlg.showModal();
+    });
+  }
+
+  function confirmReplace() {
+    if (!discardOk()) return false;
+    const n = state.samples.length;
+    return !n || confirm(`Load another session?\n\nThe current session (${n} samples) is replaced in the app. ` +
+      'Its files in the output folder are not touched – export it first if it is only in the browser.');
+  }
+
+  const readJson = async (dir, name) => JSON.parse(await (await (await dir.getFileHandle(name)).getFile()).text());
+
+  async function loadFromFolder() {
+    if (active || !confirmReplace()) return;
+    let dir;
+    try {
+      dir = await window.showDirectoryPicker({ id: 'shorthand-recorder', mode: 'readwrite' });
+    } catch (err) {
+      if (err.name !== 'AbortError') toast(`Could not open folder: ${err.message}`, 5000);
+      return;
+    }
+    try {
+      const names = [];
+      for await (const [name, h] of dir.entries()) if (h.kind === 'file') names.push(name);
+      const sessionFiles = names.filter((n) => n.endsWith('_session.json')).sort().reverse();
+      if (!sessionFiles.length) { toast('No session in this folder (…_session.json not found)', 5000); return; }
+      let pick = 0;
+      if (sessionFiles.length > 1) {
+        pick = await choose('Which session?', sessionFiles.map((n) => n.replace('_session.json', '')));
+        if (pick < 0) return;
+      }
+      const header = await readJson(dir, sessionFiles[pick]);
+      const samples = [], missing = [];
+      for (const entry of header.samples || []) {
+        try { samples.push(await readJson(dir, entry.file)); } catch { missing.push(entry.file); }
+      }
+      // Never reuse a sequence number whose file is still in the folder (e.g. deleted samples).
+      const id = header.session.id;
+      const seqOnDisk = names.map((n) => n.match(new RegExp(`^${id}_(\\d+)\\.json$`))).filter(Boolean).map((m) => +m[1]);
+      await applyLoaded(header, samples, seqOnDisk);
+      state.dirHandle = dir;
+      $('folder-info').textContent = `Samples and exports go to “${dir.name}”`;
+      updateStatus();
+      toast(`Loaded session ${id}: ${samples.length} samples` +
+        (missing.length ? ` – ${missing.length} files missing: ${missing.join(', ')}` : ''), missing.length ? 8000 : 3000);
+    } catch (err) {
+      console.error(err);
+      toast(`Could not load the session: ${err.message}`, 6000);
+    }
+  }
+
+  function loadFromFile(file) {
+    if (active || !confirmReplace()) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        const data = JSON.parse(reader.result);
+        if (data.format !== 'shorthand-recorder' || !data.session || !Array.isArray(data.samples)) {
+          throw new Error('not a shorthand-recorder export');
+        }
+        if (data.samples.length && !data.samples[0].points) {
+          toast('This is a session index file – use “Load from folder…” for it.', 6000);
+          return;
+        }
+        await applyLoaded(data, data.samples, []);
+        toast(`Loaded session ${data.session.id}: ${data.samples.length} samples. Choose an output folder to continue saving files.`, 5000);
+      } catch (err) {
+        toast(`Could not load ${file.name}: ${err.message}`, 6000);
+      }
+    };
+    reader.readAsText(file, 'utf-8');
+  }
+
+  async function applyLoaded(header, samples, seqOnDisk) {
+    samples.sort((a, b) => a.seq - b.seq);
+    const maxSeq = Math.max(0, ...samples.map((x) => x.seq), ...seqOnDisk);
+    editing = null;
+    state.session = {
+      ...header.session,
+      environment: header.environment,
+      nextSeq: Math.max(header.session.nextSeq || 0, maxSeq + 1),
+    };
+    state.samples = samples;
+    if (Array.isArray(header.prompts)) $('prompt-list').value = header.prompts.join('\n');
+    state.prompts = parsePrompts($('prompt-list').value);
+    state.promptIndex = Math.min(header.progress?.promptIndex ?? 0, state.prompts.length);
+    state.repeatCount = header.progress?.repeatCount ?? 0;
+    cur = newCurrent();
+    if (!state.prompts.length) $('prompt').value = '';
+    fillSessionInputs(); setEditUI(); showPrompt(); redraw(); updateStatus();
+    if (storeOk) {
+      try {
+        await Store.clearSamples();
+        for (const x of samples) await Store.putSample(x);
+      } catch (err) { autosaveFailed(err); }
+    }
+    persistState();
+  }
+
   // ---------------------------------------------------------------- session & list
   function fillSessionInputs() {
     $('writer').value = state.session.writerId;
@@ -645,6 +841,8 @@
     if (!discardOk()) return;
     if (n && !confirm(`Start a new session?\n\nThe ${n} saved samples of this session will be removed from the browser autosave. ` +
       'Export them first, unless they are already in the output folder.')) return;
+    editing = null;
+    setEditUI();
     state.session = newSessionObj(state.session.system);
     state.samples = [];
     state.promptIndex = 0;
@@ -657,8 +855,9 @@
 
   async function deleteSample(s) {
     if (!confirm(`Delete sample #${s.seq} (${s.prompt || 'no prompt'})?` +
-      (state.dirHandle ? '\nIts file in the output folder is kept.' : ''))) return;
+      (state.dirHandle ? '\nIts file stays in the output folder but is no longer part of the session.' : ''))) return;
     state.samples = state.samples.filter((x) => x !== s);
+    if (editing && editing.sample === s) endEdit();
     renderSampleList(); updateStatus();
     if (storeOk) { try { await Store.deleteSample(s.id); } catch (err) { autosaveFailed(err); } }
     if (state.dirHandle) { try { await writeSessionFile(); } catch { /* reported on next write */ } }
@@ -673,13 +872,23 @@
       name.textContent = `#${s.seq}  ${s.prompt || '(no prompt)'}`;
       name.title = s.prompt;
       const meta = document.createElement('small');
-      meta.textContent = `${s.stats.nStrokes} strokes · ${s.stats.nPoints} pts · ${(s.stats.durationMs / 1000).toFixed(1)} s`;
+      meta.textContent = `${s.stats.nStrokes} strokes · ${s.stats.nPoints} pts · ${(s.stats.durationMs / 1000).toFixed(1)} s`
+        + (s.editedAt ? ' · edited' : '');
+      const edit = document.createElement('button');
+      edit.className = 'mini';
+      edit.textContent = 'Edit';
+      edit.title = 'Show and correct this sample';
+      edit.addEventListener('click', () => startEdit(s));
       const del = document.createElement('button');
       del.className = 'mini';
       del.textContent = '✕';
       del.title = 'Delete this sample';
       del.addEventListener('click', () => deleteSample(s));
-      li.append(name, meta, del);
+      const btns = document.createElement('div');
+      btns.className = 'btns';
+      btns.append(edit, del);
+      if (editing && editing.sample === s) li.className = 'current';
+      li.append(name, meta, btns);
       ol.append(li);
     }
     $('sample-count').textContent = state.samples.length;
@@ -716,7 +925,18 @@
     $('btn-back').addEventListener('click', back);
     $('btn-panel').addEventListener('click', () => document.body.classList.toggle('panel-hidden'));
 
-    $('prompt').addEventListener('input', persistState);
+    $('prompt').addEventListener('input', () => {
+      if (editing) editing.dirty = true; // label correction, restored prompt is kept
+      else persistState();
+    });
+    $('btn-cancel').addEventListener('click', cancelEdit);
+    $('btn-load-folder').addEventListener('click', loadFromFolder);
+    $('btn-load-folder').disabled = !window.showDirectoryPicker;
+    $('btn-load-file').addEventListener('click', () => $('file-session').click());
+    $('file-session').addEventListener('change', (e) => {
+      if (e.target.files[0]) loadFromFile(e.target.files[0]);
+      e.target.value = '';
+    });
     $('prompt-list').addEventListener('input', (e) => setPromptList(e.target.value, false));
     $('btn-load').addEventListener('click', () => $('file-prompts').click());
     $('file-prompts').addEventListener('change', (e) => {
@@ -774,11 +994,13 @@
     document.addEventListener('keydown', (e) => {
       const tag = e.target.tagName;
       if (e.key === 'Enter' && e.target.id === 'prompt') { e.preventDefault(); saveAndNext(); return; }
+      if (e.key === 'Escape' && editing) { e.preventDefault(); cancelEdit(); return; }
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.altKey || e.metaKey) return;
       const key = e.key.toLowerCase();
       const actions = {
         enter: saveAndNext, n: saveAndNext, c: clearCurrent, delete: clearCurrent, z: undo,
         r: startReplay, s: skip, b: back, h: () => document.body.classList.toggle('panel-hidden'),
+        escape: cancelEdit,
       };
       if (e.ctrlKey && key !== 'z') return;
       if (actions[key]) { e.preventDefault(); actions[key](); }
