@@ -57,8 +57,14 @@
           <label id="prompt-list-label" for="prompt-list">One sample per line (or type directly in the top field)</label>
           <textarea id="prompt-list" rows="7" spellcheck="false"></textarea>
         </div>
+        <div class="row" id="merge-bar" hidden>
+          <span id="merge-info" class="info"></span>
+          <button id="btn-merge-do" class="small primary">Merge selected</button>
+          <button id="btn-merge-cancel" class="small">Cancel</button>
+        </div>
         <div class="row">
           <button id="btn-edit-list" class="small">Edit list</button>
+          <button id="btn-merge" class="small" title="Select several prompts and join them into one">Merge…</button>
           <button id="btn-load" class="small">Load .txt…</button>
           <button id="btn-export-prompts" class="small" title="Save the prompt list as .txt (into the output folder, if chosen)">Export .txt</button>
           <input id="file-prompts" type="file" accept=".txt,text/plain" hidden>

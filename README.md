@@ -78,6 +78,15 @@ empty field for the next repetition. **Edit list** switches the list to editable
 
 Hide the settings panel (⚙ or `H`) while participants write.
 
+### Merging prompts
+
+**Merge…** below the prompt list switches to selection mode: click the prompts to merge
+(☑), then **Merge selected**. They are joined in list order, separated by spaces, into one
+prompt at the position of the first. Recordings of later prompts move along and stay
+assigned. Recordings of the merged prompts no longer match a list entry – after a confirmation
+they are unassigned (`promptIndex: null`, `listPrompt` keeps the entry they were recorded for)
+but stay saved in the session.
+
 ### Correcting saved samples
 
 Go to a recorded prompt (or click **Edit** next to a sample in *Saved samples*) and
@@ -156,7 +165,7 @@ Each sample keeps what can vary between samples:
   "sessionId": "S20260928-141500",
   "writerId": "W01",
   "prompt": "Haus",
-  "listPrompt": "Hause",     // only present if the label was edited and differs from the list
+  "listPrompt": "Hause",     // list entry, if the label was edited or the entry was merged away
   "promptIndex": 0,          // null without prompt list
   "repetition": 1,
   "editedAt": "…",           // only present if the sample was corrected

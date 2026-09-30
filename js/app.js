@@ -2,7 +2,7 @@
 (() => {
   const { PHASE, COLS, C } = Render;
   // Bump on every deployed change; stored in each sample.
-  const APP_VERSION = '0.9.0';
+  const APP_VERSION = '0.10.0';
   const $ = (id) => document.getElementById(id);
   const round = (v, d) => { const f = 10 ** d; return Math.round(v * f) / f; };
   const pad = (n) => String(n).padStart(4, '0');
@@ -666,7 +666,19 @@
       mark.textContent = c ? (repeats() > 1 ? `✓ ${c}/${repeats()}` : '✓') : '';
       if (c >= repeats()) li.classList.add('done');
       if (i === state.promptIndex) li.classList.add('current');
-      li.addEventListener('click', () => navigate(i));
+      if (mergeMode) {
+        // Selection mode: clicking selects prompts for merging instead of jumping.
+        const box = document.createElement('span'); box.className = 'box';
+        box.textContent = mergeSel.has(i) ? '☑' : '☐';
+        li.classList.toggle('selected', mergeSel.has(i));
+        li.addEventListener('click', () => {
+          if (mergeSel.has(i)) mergeSel.delete(i); else mergeSel.add(i);
+          renderPromptItems();
+        });
+        num.prepend(box);
+      } else {
+        li.addEventListener('click', () => navigate(i));
+      }
       li.append(num, t, mark);
       ol.append(li);
     });
@@ -674,14 +686,73 @@
     ol.hidden = showText;
     $('prompt-list').hidden = !showText;
     $('prompt-list-label').hidden = !showText;
-    $('btn-edit-list').hidden = !n && !listEditMode;
+    $('btn-edit-list').hidden = (!n && !listEditMode) || mergeMode;
     $('btn-edit-list').textContent = listEditMode ? 'Done' : 'Edit list';
+    $('btn-merge').hidden = showText || n < 2 || mergeMode;
+    $('merge-bar').hidden = !mergeMode || showText;
+    $('merge-info').textContent = mergeSel.size ? `${mergeSel.size} selected` : 'Click the prompts to merge';
+    $('btn-merge-do').disabled = mergeSel.size < 2;
     // Keep the current prompt visible inside the list (without scrolling the panel).
     const li = ol.children[state.promptIndex];
     if (li && !ol.hidden) {
       if (li.offsetTop < ol.scrollTop) ol.scrollTop = li.offsetTop;
       else if (li.offsetTop + li.offsetHeight > ol.scrollTop + ol.clientHeight) ol.scrollTop = li.offsetTop + li.offsetHeight - ol.clientHeight;
     }
+  }
+
+  // ---------------------------------------------------------------- merging prompts
+  let mergeMode = false;
+  const mergeSel = new Set();
+
+  function setMergeMode(on) {
+    mergeMode = on;
+    mergeSel.clear();
+    renderPromptItems();
+  }
+
+  // Joins the selected prompts (in list order, separated by spaces) into one prompt at the
+  // position of the first. Recordings of later prompts move with them; recordings of the
+  // merged prompts no longer match an entry and are unassigned (they stay saved).
+  async function mergePrompts() {
+    const sel = [...mergeSel].sort((a, b) => a - b);
+    if (sel.length < 2 || navBusy || active) return;
+    if (!(await saveCurrent())) return;
+    const affected = state.samples.filter((x) => sel.includes(positionOf(x)));
+    if (affected.length && !confirm(`${affected.length} recording(s) belong to the selected prompts.\n\n` +
+      'After merging they no longer belong to a prompt in the list; they stay saved in the session ' +
+      'and in “Saved samples”. Merge anyway?')) return;
+
+    const oldLen = state.prompts.length, target = sel[0], removed = new Set(sel.slice(1));
+    const merged = sel.map((i) => state.prompts[i]).join(' ');
+    const map = [];
+    let k = 0;
+    for (let i = 0; i < oldLen; i++) map[i] = removed.has(i) ? null : k++;
+    const changed = [];
+    for (const x of state.samples) {
+      const p = positionOf(x);
+      if (p === null) continue;
+      if (sel.includes(p)) {
+        // Keep which list entry it was recorded for, but it is no longer in the list.
+        x.listPrompt = listEntryOf(x);
+        x.promptIndex = null;
+        changed.push(x);
+      } else if (map[p] !== p) {
+        x.promptIndex = map[p];
+        changed.push(x);
+      }
+    }
+    const idx = state.promptIndex;
+    const newIdx = idx >= oldLen ? oldLen - removed.size : map[idx] ?? map[target];
+    state.prompts = state.prompts.filter((_, i) => !removed.has(i)).map((t, i) => (i === map[target] ? merged : t));
+    $('prompt-list').value = state.prompts.join('\n');
+    mergeMode = false;
+    mergeSel.clear();
+    goTo(newIdx, true);
+    toast(`Merged ${sel.length} prompts into: ${merged}`, 3500);
+    if (storeOk) {
+      try { for (const x of changed) await Store.putSample(x); } catch (err) { autosaveFailed(err); }
+    }
+    await markChanged();
   }
 
   function refreshUI() {
@@ -1213,6 +1284,9 @@
       refreshUI();
     });
     $('btn-panel').addEventListener('click', () => document.body.classList.toggle('panel-hidden'));
+    $('btn-merge').addEventListener('click', () => setMergeMode(true));
+    $('btn-merge-cancel').addEventListener('click', () => setMergeMode(false));
+    $('btn-merge-do').addEventListener('click', mergePrompts);
 
     $('btn-label').addEventListener('click', openLabelEditor);
     $('prompt').addEventListener('blur', () => closeLabelEditor(true));

@@ -185,7 +185,7 @@ button:disabled { opacity: 0.4; cursor: default; }
 }
 #prompt-items li {
   display: grid;
-  grid-template-columns: 2.4em 1fr auto;
+  grid-template-columns: auto 1fr auto;
   gap: 6px;
   padding: 5px 8px;
   border-bottom: 1px solid #edf0f4;
@@ -194,10 +194,12 @@ button:disabled { opacity: 0.4; cursor: default; }
 }
 #prompt-items li:last-child { border-bottom: 0; }
 #prompt-items li:hover { background: #f3f5f8; }
-#prompt-items li .n { color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+#prompt-items li .n { min-width: 2.4em; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 #prompt-items li .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #prompt-items li .mark { color: #2e7d4c; font-size: 13px; }
 #prompt-items li.current { background: #e3ebff; box-shadow: inset 3px 0 var(--accent); font-weight: 600; }
+#prompt-items li.selected { background: #fff4e5; }
+#prompt-items li .box { margin-right: 4px; color: var(--accent); }
 [hidden] { display: none !important; }
 
 dialog {
