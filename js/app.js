@@ -2,7 +2,7 @@
 (() => {
   const { PHASE, COLS, C } = Render;
   // Bump on every deployed change; stored in each sample.
-  const APP_VERSION = '0.7.0';
+  const APP_VERSION = '0.8.0';
   const $ = (id) => document.getElementById(id);
   const round = (v, d) => { const f = 10 ** d; return Math.round(v * f) / f; };
   const pad = (n) => String(n).padStart(4, '0');
@@ -372,14 +372,53 @@
       return;
     }
     if (cur.strokes === 0) { toast(state.prompts.length ? 'Nothing written yet – use ▶ to move on.' : 'Nothing written yet.'); return; }
+    const stored = saveNew();
+    advance();
+    await stored;
+  }
+
+  // Saves the current writing as a new sample; returns a promise for the storage writes.
+  function saveNew() {
     stopReplay();
     const sample = buildSample();
     state.samples.push(sample);
     toast(`Saved #${sample.seq}${sample.prompt ? ` – ${sample.prompt}` : ''}`);
     cur = newCurrent();
-    advance();
+    return persistSample(sample);
+  }
+
+  async function persistSample(sample) {
     if (storeOk) { try { await Store.putSample(sample); } catch (err) { autosaveFailed(err); } }
     await writeToFolder(sample);
+  }
+
+  // Saves whatever is on screen before moving elsewhere: new writing becomes a sample,
+  // changes to a recorded sample are saved. Returns false if moving on is not possible.
+  async function saveCurrent() {
+    if (active) return false;
+    closeLabelEditor(true);
+    if (editing) {
+      if (!editing.dirty) return true;
+      if (cur.strokes === 0) {
+        toast(`Nothing written – #${editing.sample.seq} keeps its previous recording`, 3000);
+        return true;
+      }
+      return saveEdit();
+    }
+    if (cur.strokes > 0) await saveNew();
+    return true;
+  }
+
+  // Prompt navigation (◀/▶, arrow keys, prompt list): saves first, then jumps.
+  let navBusy = false;
+  async function navigate(i) {
+    if (navBusy || active || !state.prompts.length) return;
+    navBusy = true;
+    try {
+      if (await saveCurrent()) goTo(i, true);
+    } finally {
+      navBusy = false;
+    }
   }
 
   const repeats = () => Math.max(1, Math.round(settings.repeats));
@@ -442,8 +481,10 @@
   }
 
   // "Edit" in the sample list: jump to the sample's prompt, or open a freely typed sample.
-  function startEdit(sample) {
-    if (active || !discardOk()) return;
+  async function startEdit(sample) {
+    if (navBusy || active || !(await saveCurrent())) return;
+    sample = state.samples.find((x) => x.id === sample.id); // saving may have replaced it
+    if (!sample) return;
     stopReplay();
     const pos = positionOf(sample);
     if (pos !== null) { editing = null; state.promptIndex = pos; }
@@ -603,7 +644,7 @@
       mark.textContent = c ? (repeats() > 1 ? `✓ ${c}/${repeats()}` : '✓') : '';
       if (c >= repeats()) li.classList.add('done');
       if (i === state.promptIndex) li.classList.add('current');
-      li.addEventListener('click', () => goTo(i));
+      li.addEventListener('click', () => navigate(i));
       li.append(num, t, mark);
       ol.append(li);
     });
@@ -1064,12 +1105,13 @@
     $('btn-clear').addEventListener('click', clearCurrent);
     $('btn-undo').addEventListener('click', undo);
     $('btn-replay').addEventListener('click', startReplay);
-    $('btn-prev').addEventListener('click', () => goTo(state.promptIndex - 1));
-    $('btn-fwd').addEventListener('click', () => goTo(state.promptIndex + 1));
+    $('btn-prev').addEventListener('click', () => navigate(state.promptIndex - 1));
+    $('btn-fwd').addEventListener('click', () => navigate(state.promptIndex + 1));
     $('btn-edit-list').addEventListener('click', () => {
       listEditMode = !listEditMode;
       if (listEditMode) { refreshUI(); $('prompt-list').focus(); }
-      else goTo(state.promptIndex); // show the (possibly changed) current prompt
+      // Show the (possibly changed) current prompt, unless something is written on screen.
+      else if (!editing && cur.strokes === 0) goTo(state.promptIndex, true);
       refreshUI();
     });
     $('btn-panel').addEventListener('click', () => document.body.classList.toggle('panel-hidden'));
@@ -1155,8 +1197,8 @@
       const actions = {
         enter: saveAndNext, n: saveAndNext, c: clearCurrent, delete: clearCurrent, z: undo,
         r: startReplay, h: () => document.body.classList.toggle('panel-hidden'),
-        b: () => goTo(state.promptIndex - 1), arrowleft: () => goTo(state.promptIndex - 1),
-        s: () => goTo(state.promptIndex + 1), arrowright: () => goTo(state.promptIndex + 1),
+        b: () => navigate(state.promptIndex - 1), arrowleft: () => navigate(state.promptIndex - 1),
+        s: () => navigate(state.promptIndex + 1), arrowright: () => navigate(state.promptIndex + 1),
         escape: cancelEdit,
       };
       if (e.ctrlKey && key !== 'z') return;

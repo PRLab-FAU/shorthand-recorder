@@ -59,8 +59,10 @@ Recalibrate when the display resolution, OS scaling or browser zoom changes.
 
 ### Moving through the prompts
 
-**◀ / ▶** next to the counter (or `←`/`→`) move through the prompt list without saving; clicking
-a prompt in the list on the right jumps there. The current prompt is highlighted in the list,
+**◀ / ▶** next to the counter (or `←`/`→`) move through the prompt list; clicking a prompt in
+the list on the right jumps there. Moving **saves first**: new writing becomes a sample,
+changes to a recorded prompt are saved (a cleared recording that was not rewritten keeps its
+previous version). The current prompt is highlighted in the list,
 recorded prompts are marked ✓ (with *Repetitions per prompt* > 1: `✓ 1/3`).
 
 *Export .txt* saves the prompt list (into the output folder, if chosen). A new session starts
@@ -80,8 +82,8 @@ Go to a recorded prompt (or click **Edit** next to a sample in *Saved samples*) 
 - **Undo** removes strokes from the end,
 - **Clear**, then write the sample again (re-recording, new timing).
 
-The frame turns orange; **Save & Next** saves the correction, **Revert** (or `Esc`) restores the
-saved version. Moving to another prompt asks before discarding changes. The corrected
+The frame turns orange; **Save & Next** (or moving to another prompt) saves the correction,
+**Revert** (or `Esc`) restores the saved version. The corrected
 sample keeps its id, file name and prompt position; its file is overwritten and it gets an
 `editedAt` timestamp. Adding strokes to an old recording is not possible (they would have no
 valid timing) – clear and re-record instead.
@@ -103,7 +105,7 @@ Only samples listed in `…_session.json` are loaded, so deleted samples do not 
 | `Z` / `Ctrl+Z` | Undo last stroke |
 | `C` / `Delete` | Clear |
 | `R` | Replay |
-| `→` / `S`, `←` / `B` | Next / previous prompt (without saving) |
+| `→` / `S`, `←` / `B` | Save, then next / previous prompt |
 | `H` | Show/hide settings |
 | `Esc` | Revert changes to a saved sample |
 
