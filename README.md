@@ -54,21 +54,30 @@ Recalibrate when the display resolution, OS scaling or browser zoom changes.
    Additionally the session is autosaved in the browser (IndexedDB) and restored after a reload.
    *Export JSON / CSV / PNG* also write into that folder (without a folder they are downloaded).
 4. Write, then **Save & Next**. **Undo** removes the last stroke, **Clear** everything,
-   **Skip** moves on without saving, **Replay** shows the writing with the original timing
-   (pen-up movement shown as an orange ring).
+   **Replay** shows the writing with the original timing (pen-up movement shown as an orange ring).
+
+### Moving through the prompts
+
+**◀ / ▶** next to the counter (or `←`/`→`) move through the prompt list without saving; clicking
+a prompt in the list on the right jumps there. The current prompt is highlighted in the list,
+recorded prompts are marked ✓ (with *Repetitions per prompt* > 1: `✓ 1/3`).
+
+A prompt that is already recorded shows its recording (green frame, counter says
+`recorded #n`); **Next ▶** then just moves on. A prompt with missing repetitions shows an
+empty field for the next repetition. **Edit list** switches the list to editable text.
 
 Hide the settings panel (⚙ or `H`) while participants write.
 
 ### Correcting saved samples
 
-Click **Edit** next to a sample in *Saved samples*. The writing field gets an orange frame and
-the sample is shown:
+Go to a recorded prompt (or click **Edit** next to a sample in *Saved samples*) and
 
 - change the label in the prompt field,
 - **Undo** removes strokes from the end,
-- **Clear**, then write the sample again (re-recording, new timing),
+- **Clear**, then write the sample again (re-recording, new timing).
 
-then **Save changes** (or `Enter`); **Cancel** (or `Esc`) discards the changes. The corrected
+The frame turns orange; **Save & Next** saves the correction, **Revert** (or `Esc`) restores the
+saved version. Moving to another prompt asks before discarding changes. The corrected
 sample keeps its id, file name and prompt position; its file is overwritten and it gets an
 `editedAt` timestamp. Adding strokes to an old recording is not possible (they would have no
 valid timing) – clear and re-record instead.
@@ -90,9 +99,9 @@ Only samples listed in `…_session.json` are loaded, so deleted samples do not 
 | `Z` / `Ctrl+Z` | Undo last stroke |
 | `C` / `Delete` | Clear |
 | `R` | Replay |
-| `S` / `B` | Skip / back |
+| `→` / `S`, `←` / `B` | Next / previous prompt (without saving) |
 | `H` | Show/hide settings |
-| `Esc` | Cancel editing a saved sample |
+| `Esc` | Revert changes to a saved sample |
 
 Only pen input is accepted by default (palm and mouse are ignored); for testing without a
 tablet enable *Accept mouse / touch*. The eraser end is ignored.

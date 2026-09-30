@@ -2,7 +2,7 @@
 (() => {
   const { PHASE, COLS, C } = Render;
   // Bump on every deployed change; stored in each sample.
-  const APP_VERSION = '0.4.0';
+  const APP_VERSION = '0.5.0';
   const $ = (id) => document.getElementById(id);
   const round = (v, d) => { const f = 10 ** d; return Math.round(v * f) / f; };
   const pad = (n) => String(n).padStart(4, '0');
@@ -64,7 +64,7 @@
         syncOutputs();
         drawGuides();
         redraw();
-        updateCounter();
+        refreshUI();
       });
     });
   }
@@ -248,7 +248,7 @@
     try { ink.setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
     inkRect = ink.getBoundingClientRect();
     active = { id: e.pointerId, stroke: cur.strokes++, last: null };
-    if (editing) editing.dirty = true;
+    markDirty();
     record(e, PHASE.DOWN, active.stroke);
     liveDraw();
     updateStatus();
@@ -328,7 +328,7 @@
       prompt,
       // only when the label was edited and differs from the prompt list entry
       ...(listPrompt !== null && listPrompt !== prompt ? { listPrompt } : {}),
-      promptIndex: replaces ? replaces.promptIndex : state.prompts.length ? state.promptIndex : null,
+      promptIndex: replaces ? replaces.promptIndex : state.promptIndex < state.prompts.length ? state.promptIndex : null,
       repetition: replaces ? replaces.repetition : state.repeatCount + 1,
       recordedAt: new Date(cur.startEpoch).toISOString(),
       ...(replaces ? { editedAt: new Date().toISOString() } : {}),
@@ -345,7 +345,7 @@
   function clearCurrent() {
     if (active) return;
     cur = newCurrent();
-    if (editing) { editing.reRecord = true; editing.dirty = true; }
+    if (editing) { editing.reRecord = true; markDirty(); }
     redraw();
     updateStatus();
   }
@@ -358,39 +358,40 @@
     cur.points.length = cur.points.findIndex((q) => q[C.stroke] === last);
     cur.strokes = last;
     if (cur.strokes === 0) cur = newCurrent();
-    if (editing) { editing.dirty = true; if (cur.strokes === 0) editing.reRecord = true; }
+    if (editing) { if (cur.strokes === 0) editing.reRecord = true; markDirty(); }
     redraw();
     updateStatus();
   }
 
   async function saveAndNext() {
     if (active) return;
-    if (editing) { await saveEdit(); return; }
-    if (cur.strokes === 0) { toast('Nothing written yet – use Skip to move on.'); return; }
+    if (editing) {
+      if (editing.dirty && !(await saveEdit())) return;
+      if (editing.nav) goTo(state.promptIndex + 1, true);
+      else endEdit();
+      return;
+    }
+    if (cur.strokes === 0) { toast(state.prompts.length ? 'Nothing written yet – use ▶ to move on.' : 'Nothing written yet.'); return; }
     stopReplay();
     const sample = buildSample();
     state.samples.push(sample);
     toast(`Saved #${sample.seq}${sample.prompt ? ` – ${sample.prompt}` : ''}`);
+    cur = newCurrent();
     advance();
-    renderSampleList();
     if (storeOk) { try { await Store.putSample(sample); } catch (err) { autosaveFailed(err); } }
     await writeToFolder(sample);
   }
 
+  const repeats = () => Math.max(1, Math.round(settings.repeats));
+
   function advance() {
-    const reps = Math.max(1, Math.round(settings.repeats));
     state.repeatCount++;
-    if (state.repeatCount >= reps) {
+    if (state.repeatCount >= repeats()) {
+      if (state.prompts.length) { goTo(state.promptIndex + 1, true); return; }
       state.repeatCount = 0;
-      if (state.prompts.length) state.promptIndex = Math.min(state.promptIndex + 1, state.prompts.length);
-      else $('prompt').value = '';
-      showPrompt();
+      $('prompt').value = '';
     }
-    cur = newCurrent();
-    redraw();
-    updateCounter();
-    updateStatus();
-    persistState();
+    redraw(); refreshUI(); updateStatus(); persistState();
   }
 
   function discardOk() {
@@ -398,42 +399,75 @@
     return cur.strokes === 0 || confirm('Discard the current (unsaved) writing?');
   }
 
-  // ---------------------------------------------------------------- correcting saved samples
-  function setEditUI() {
-    document.body.classList.toggle('editing', !!editing);
-    $('btn-next').textContent = editing ? 'Save changes ✓' : 'Save & Next ▶';
-    $('btn-cancel').hidden = !editing;
-    updateCounter();
-    renderSampleList();
+  // ---------------------------------------------------------------- prompt navigation
+  // Position of a saved sample in the current prompt list (null if typed freely or
+  // if the list was changed so that the entry no longer matches).
+  function positionOf(s) {
+    return s.promptIndex != null && listEntryOf(s) === state.prompts[s.promptIndex] ? s.promptIndex : null;
+  }
+  const samplesAt = (i) => state.samples.filter((s) => positionOf(s) === i);
+
+  // Go to prompt i. A prompt with all its repetitions recorded shows its (latest)
+  // recording; otherwise the field is empty for recording.
+  function goTo(i, force = false) {
+    const n = state.prompts.length;
+    if (active || !n) return;
+    if (!force && !discardOk()) return;
+    stopReplay();
+    editing = null;
+    cur = newCurrent();
+    state.promptIndex = Math.max(0, Math.min(i, n));
+    const done = samplesAt(state.promptIndex);
+    if (state.promptIndex < n && done.length >= repeats()) {
+      openSample(done[done.length - 1], true);
+    } else {
+      state.repeatCount = done.length;
+      $('prompt').value = state.prompts[state.promptIndex] ?? '';
+      if (state.promptIndex >= n) toast('All prompts done ✓', 3000);
+    }
+    refreshUI(); redraw(); updateStatus(); persistState();
   }
 
-  function startEdit(sample) {
-    if (active || !discardOk()) return;
-    stopReplay();
+  // ---------------------------------------------------------------- showing / correcting saved samples
+  function openSample(sample, nav) {
     const savedPrompt = editing ? editing.savedPrompt : $('prompt').value;
-    editing = { sample, savedPrompt, reRecord: false, dirty: false };
+    editing = { sample, nav, savedPrompt, reRecord: false, dirty: false };
     const points = sample.points.map((q) => q.slice());
     cur = { points, strokes: points.reduce((m, q) => Math.max(m, q[C.stroke] + 1), 0), t0: null, startEpoch: null };
     $('prompt').value = sample.prompt;
-    setEditUI(); redraw(); updateStatus();
-    toast(`Editing #${sample.seq}: change the label, Undo strokes, or Clear and write again`, 4000);
+  }
+
+  function markDirty() {
+    if (editing && !editing.dirty) { editing.dirty = true; refreshUI(); }
+  }
+
+  // "Edit" in the sample list: jump to the sample's prompt, or open a freely typed sample.
+  function startEdit(sample) {
+    if (active || !discardOk()) return;
+    stopReplay();
+    const pos = positionOf(sample);
+    if (pos !== null) { editing = null; state.promptIndex = pos; }
+    openSample(sample, pos !== null);
+    refreshUI(); redraw(); updateStatus(); persistState();
   }
 
   function endEdit() {
     $('prompt').value = editing.savedPrompt;
     editing = null;
     cur = newCurrent();
-    setEditUI(); redraw(); updateStatus(); persistState();
+    refreshUI(); redraw(); updateStatus(); persistState();
   }
 
+  // Revert to the saved version (prompt navigation) or stop editing (free sample).
   function cancelEdit() {
     if (!editing || active || !discardOk()) return;
-    endEdit();
+    if (editing.nav) { openSample(editing.sample, true); refreshUI(); redraw(); updateStatus(); }
+    else endEdit();
   }
 
   async function saveEdit() {
     const old = editing.sample;
-    if (cur.strokes === 0) { toast('Nothing written – write the sample again, or delete it with ✕ in the list.', 4000); return; }
+    if (cur.strokes === 0) { toast('Nothing written – write the sample again, or delete it with ✕ in the list.', 4000); return false; }
     stopReplay();
     let updated;
     if (editing.reRecord) {
@@ -447,27 +481,11 @@
       if (listPrompt !== null && listPrompt !== prompt) updated.listPrompt = listPrompt;
     }
     state.samples = state.samples.map((s) => (s === old ? updated : s));
-    endEdit();
+    Object.assign(editing, { sample: updated, dirty: false, reRecord: false });
     toast(`Updated #${updated.seq}${updated.prompt ? ` – ${updated.prompt}` : ''}`);
     if (storeOk) { try { await Store.putSample(updated); } catch (err) { autosaveFailed(err); } }
     await writeToFolder(updated);
-  }
-
-  function skip() {
-    if (active || editing || !discardOk()) return;
-    state.repeatCount = 0;
-    if (state.prompts.length) state.promptIndex = Math.min(state.promptIndex + 1, state.prompts.length);
-    else $('prompt').value = '';
-    cur = newCurrent();
-    showPrompt(); redraw(); updateStatus(); persistState();
-  }
-
-  function back() {
-    if (active || editing || !state.prompts.length || !discardOk()) return;
-    state.repeatCount = 0;
-    state.promptIndex = Math.max(0, state.promptIndex - 1);
-    cur = newCurrent();
-    showPrompt(); redraw(); updateStatus(); persistState();
+    return true;
   }
 
   // ---------------------------------------------------------------- replay
@@ -513,32 +531,73 @@
     text.replace(/^﻿/, '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
 
   function updateCounter() {
-    const reps = Math.max(1, Math.round(settings.repeats));
-    const n = state.prompts.length;
-    if (editing) {
-      $('counter').textContent = `editing #${editing.sample.seq}`;
-      return;
-    }
-    let txt = '';
-    if (n) txt = state.promptIndex >= n ? `done (${n}/${n})` : `${state.promptIndex + 1} / ${n}`;
-    if (reps > 1) txt += `${txt ? ' · ' : ''}rep ${state.repeatCount + 1}/${reps}`;
+    const n = state.prompts.length, i = state.promptIndex;
+    let txt = n ? (i >= n ? `done (${n}/${n})` : `${i + 1} / ${n}`) : '';
+    const add = (t) => { txt += `${txt ? ' · ' : ''}${t}`; };
+    if (editing) add(`${editing.dirty ? 'editing' : 'recorded'} #${editing.sample.seq}`);
+    else if (repeats() > 1) add(`rep ${state.repeatCount + 1}/${repeats()}`);
     $('counter').textContent = txt;
     $('prompt-info').textContent = n ? `${n} prompts` : 'no list – free input';
   }
 
-  function showPrompt() {
-    if (state.prompts.length) {
-      $('prompt').value = state.prompts[state.promptIndex] ?? '';
-      if (state.promptIndex >= state.prompts.length) toast('All prompts done ✓', 3000);
+  let listEditMode = false; // prompt list shown as editable text instead of the clickable list
+
+  function renderPromptItems() {
+    const ol = $('prompt-items'), n = state.prompts.length;
+    const counts = new Map();
+    for (const s of state.samples) {
+      const p = positionOf(s);
+      if (p !== null) counts.set(p, (counts.get(p) || 0) + 1);
     }
+    ol.replaceChildren();
+    state.prompts.forEach((text, i) => {
+      const li = document.createElement('li');
+      const num = document.createElement('span'); num.className = 'n'; num.textContent = i + 1;
+      const t = document.createElement('span'); t.className = 't'; t.textContent = text; t.title = text;
+      const c = counts.get(i) || 0;
+      const mark = document.createElement('span'); mark.className = 'mark';
+      mark.textContent = c ? (repeats() > 1 ? `✓ ${c}/${repeats()}` : '✓') : '';
+      if (c >= repeats()) li.classList.add('done');
+      if (i === state.promptIndex) li.classList.add('current');
+      li.addEventListener('click', () => goTo(i));
+      li.append(num, t, mark);
+      ol.append(li);
+    });
+    const showText = listEditMode || !n;
+    ol.hidden = showText;
+    $('prompt-list').hidden = !showText;
+    $('prompt-list-label').hidden = !showText;
+    $('btn-edit-list').hidden = !n && !listEditMode;
+    $('btn-edit-list').textContent = listEditMode ? 'Done' : 'Edit list';
+    // Keep the current prompt visible inside the list (without scrolling the panel).
+    const li = ol.children[state.promptIndex];
+    if (li && !ol.hidden) {
+      if (li.offsetTop < ol.scrollTop) ol.scrollTop = li.offsetTop;
+      else if (li.offsetTop + li.offsetHeight > ol.scrollTop + ol.clientHeight) ol.scrollTop = li.offsetTop + li.offsetHeight - ol.clientHeight;
+    }
+  }
+
+  function refreshUI() {
+    const n = state.prompts.length;
+    document.body.classList.toggle('viewing', !!editing && !editing.dirty);
+    document.body.classList.toggle('editing', !!editing && editing.dirty);
+    $('btn-next').textContent = !editing ? 'Save & Next ▶'
+      : !editing.nav ? 'Save changes ✓'
+      : editing.dirty ? 'Save & Next ▶' : 'Next ▶';
+    $('btn-cancel').hidden = !editing || (editing.nav && !editing.dirty);
+    $('btn-cancel').textContent = editing && editing.nav ? 'Revert' : 'Cancel';
+    $('btn-prev').disabled = !n || state.promptIndex <= 0;
+    $('btn-fwd').disabled = !n || state.promptIndex >= n;
     updateCounter();
+    renderPromptItems();
+    renderSampleList();
   }
 
   function setPromptList(text, resetIndex) {
     state.prompts = parsePrompts(text);
-    if (resetIndex) { state.promptIndex = 0; state.repeatCount = 0; }
+    if (resetIndex) { goTo(0, true); return; }
     state.promptIndex = Math.min(state.promptIndex, state.prompts.length);
-    showPrompt();
+    refreshUI();
     persistState();
   }
 
@@ -815,10 +874,10 @@
     if (Array.isArray(header.prompts)) $('prompt-list').value = header.prompts.join('\n');
     state.prompts = parsePrompts($('prompt-list').value);
     state.promptIndex = Math.min(header.progress?.promptIndex ?? 0, state.prompts.length);
-    state.repeatCount = header.progress?.repeatCount ?? 0;
     cur = newCurrent();
-    if (!state.prompts.length) $('prompt').value = '';
-    fillSessionInputs(); setEditUI(); showPrompt(); redraw(); updateStatus();
+    fillSessionInputs();
+    if (state.prompts.length) goTo(state.promptIndex, true);
+    else { state.repeatCount = 0; $('prompt').value = ''; refreshUI(); redraw(); updateStatus(); }
     if (storeOk) {
       try {
         await Store.clearSamples();
@@ -842,14 +901,15 @@
     if (n && !confirm(`Start a new session?\n\nThe ${n} saved samples of this session will be removed from the browser autosave. ` +
       'Export them first, unless they are already in the output folder.')) return;
     editing = null;
-    setEditUI();
     state.session = newSessionObj(state.session.system);
     state.samples = [];
     state.promptIndex = 0;
     state.repeatCount = 0;
     cur = newCurrent();
     if (storeOk) { try { await Store.clearSamples(); } catch (err) { autosaveFailed(err); } }
-    fillSessionInputs(); showPrompt(); renderSampleList(); redraw(); updateStatus(); persistState();
+    fillSessionInputs();
+    if (state.prompts.length) goTo(0, true);
+    else { $('prompt').value = ''; refreshUI(); redraw(); updateStatus(); persistState(); }
     toast(`New session ${state.session.id}`);
   }
 
@@ -857,8 +917,10 @@
     if (!confirm(`Delete sample #${s.seq} (${s.prompt || 'no prompt'})?` +
       (state.dirHandle ? '\nIts file stays in the output folder but is no longer part of the session.' : ''))) return;
     state.samples = state.samples.filter((x) => x !== s);
-    if (editing && editing.sample === s) endEdit();
-    renderSampleList(); updateStatus();
+    if (editing && editing.sample === s) {
+      if (editing.nav) goTo(state.promptIndex, true); else endEdit();
+    } else refreshUI();
+    updateStatus();
     if (storeOk) { try { await Store.deleteSample(s.id); } catch (err) { autosaveFailed(err); } }
     if (state.dirHandle) { try { await writeSessionFile(); } catch { /* reported on next write */ } }
   }
@@ -921,12 +983,18 @@
     $('btn-clear').addEventListener('click', clearCurrent);
     $('btn-undo').addEventListener('click', undo);
     $('btn-replay').addEventListener('click', startReplay);
-    $('btn-skip').addEventListener('click', skip);
-    $('btn-back').addEventListener('click', back);
+    $('btn-prev').addEventListener('click', () => goTo(state.promptIndex - 1));
+    $('btn-fwd').addEventListener('click', () => goTo(state.promptIndex + 1));
+    $('btn-edit-list').addEventListener('click', () => {
+      listEditMode = !listEditMode;
+      if (listEditMode) { refreshUI(); $('prompt-list').focus(); }
+      else goTo(state.promptIndex); // show the (possibly changed) current prompt
+      refreshUI();
+    });
     $('btn-panel').addEventListener('click', () => document.body.classList.toggle('panel-hidden'));
 
     $('prompt').addEventListener('input', () => {
-      if (editing) editing.dirty = true; // label correction, restored prompt is kept
+      if (editing) markDirty(); // label correction
       else persistState();
     });
     $('btn-cancel').addEventListener('click', cancelEdit);
@@ -999,7 +1067,9 @@
       const key = e.key.toLowerCase();
       const actions = {
         enter: saveAndNext, n: saveAndNext, c: clearCurrent, delete: clearCurrent, z: undo,
-        r: startReplay, s: skip, b: back, h: () => document.body.classList.toggle('panel-hidden'),
+        r: startReplay, h: () => document.body.classList.toggle('panel-hidden'),
+        b: () => goTo(state.promptIndex - 1), arrowleft: () => goTo(state.promptIndex - 1),
+        s: () => goTo(state.promptIndex + 1), arrowright: () => goTo(state.promptIndex + 1),
         escape: cancelEdit,
       };
       if (e.ctrlKey && key !== 'z') return;
@@ -1007,7 +1077,7 @@
     });
 
     window.addEventListener('beforeunload', (e) => {
-      if (cur.strokes > 0) e.preventDefault();
+      if (editing ? editing.dirty : cur.strokes > 0) e.preventDefault();
     });
     new ResizeObserver(resize).observe(stage);
     window.addEventListener('resize', resize);
@@ -1032,9 +1102,7 @@
       $('prompt-list').value = restored.promptsText || '';
       state.prompts = parsePrompts($('prompt-list').value);
       state.promptIndex = Math.min(restored.promptIndex || 0, state.prompts.length);
-      state.repeatCount = restored.repeatCount || 0;
-      showPrompt();
-      $('prompt').value = restored.promptValue ?? $('prompt').value;
+      if (!state.prompts.length) $('prompt').value = restored.promptValue ?? '';
       if (state.samples.length) toast(`Restored session ${state.session.id} with ${state.samples.length} samples`, 3000);
     } else {
       state.session = newSessionObj();
@@ -1042,9 +1110,9 @@
       persistState();
     }
     fillSessionInputs();
-    renderSampleList();
-    updateCounter();
     resize();
+    if (state.prompts.length) goTo(state.promptIndex, true);
+    else refreshUI();
     updateStatus();
   }
 

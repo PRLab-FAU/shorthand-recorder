@@ -147,10 +147,40 @@ code { font-size: 12px; }
 #sample-list li .btns { grid-column: 2; grid-row: 1 / span 2; display: flex; gap: 4px; }
 #sample-list li.current { background: #fff4e5; }
 
-/* ---- correcting a saved sample ---- */
-body.editing #btn-back, body.editing #btn-skip { display: none; }
+/* ---- showing / correcting a saved sample ---- */
+body.viewing #stage { border: 2px solid #3a9b5c; }
+body.viewing .counter { color: #2e7d4c; font-weight: 600; }
 body.editing #stage { border: 2px solid #e0892f; }
 body.editing .counter { color: #b8661a; font-weight: 600; }
+button:disabled { opacity: 0.4; cursor: default; }
+
+/* ---- prompt list ---- */
+#prompt-items {
+  position: relative; /* offsetTop of the items is relative to the list */
+  list-style: none;
+  margin: 6px 0;
+  padding: 0;
+  max-height: 280px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+#prompt-items li {
+  display: grid;
+  grid-template-columns: 2.4em 1fr auto;
+  gap: 6px;
+  padding: 5px 8px;
+  border-bottom: 1px solid #edf0f4;
+  font-size: 14px;
+  cursor: pointer;
+}
+#prompt-items li:last-child { border-bottom: 0; }
+#prompt-items li:hover { background: #f3f5f8; }
+#prompt-items li .n { color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+#prompt-items li .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#prompt-items li .mark { color: #2e7d4c; font-size: 13px; }
+#prompt-items li.current { background: #e3ebff; box-shadow: inset 3px 0 var(--accent); font-weight: 600; }
+[hidden] { display: none !important; }
 
 dialog {
   border: 1px solid var(--line);

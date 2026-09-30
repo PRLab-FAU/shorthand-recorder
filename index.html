@@ -11,12 +11,11 @@
     <div class="prompt-wrap">
       <input id="prompt" type="text" placeholder="Type the letter / word / sentence to write…"
              autocomplete="off" spellcheck="false" aria-label="Prompt">
+      <button id="btn-prev" class="icon" title="Previous prompt (← / B)" aria-label="Previous prompt">◀</button>
       <span id="counter" class="counter"></span>
+      <button id="btn-fwd" class="icon" title="Next prompt, without saving (→ / S)" aria-label="Next prompt">▶</button>
     </div>
     <div class="toolbar">
-      <button id="btn-back" title="Previous prompt (B)">◀ Back</button>
-      <button id="btn-skip" title="Next prompt without saving (S)">Skip</button>
-      <span class="sep"></span>
       <button id="btn-undo" title="Undo last stroke (Z)">Undo</button>
       <button id="btn-clear" title="Clear the writing (C)">Clear</button>
       <button id="btn-replay" title="Replay with original timing (R)">Replay</button>
@@ -51,11 +50,13 @@
 
       <details open>
         <summary>Prompts</summary>
+        <ol id="prompt-items" aria-label="Prompt list"></ol>
         <div class="field col">
-          <label for="prompt-list">One sample per line (or type directly in the top field)</label>
+          <label id="prompt-list-label" for="prompt-list">One sample per line (or type directly in the top field)</label>
           <textarea id="prompt-list" rows="7" spellcheck="false"></textarea>
         </div>
         <div class="row">
+          <button id="btn-edit-list" class="small">Edit list</button>
           <button id="btn-load" class="small">Load .txt…</button>
           <input id="file-prompts" type="file" accept=".txt,text/plain" hidden>
           <span id="prompt-info" class="info"></span>
