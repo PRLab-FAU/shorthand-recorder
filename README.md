@@ -48,7 +48,8 @@ Recalibrate when the display resolution, OS scaling or browser zoom changes.
 
 1. *Session*: enter a writer ID (the shorthand system is preset to Gabelsberger).
 2. *Prompts*: type one prompt per line or load a `.txt` file (UTF‑8, one sample per row).
-   Without a list, type the prompt directly into the big field at the top.
+   The top bar shows the current prompt (read-only; long prompts get a smaller font).
+   Without a list, press **✎** in the top bar and type the prompt.
    *Repetitions per prompt* lets each prompt be written several times.
 3. *Output*: choose an output folder – every sample is written as a JSON file right after saving.
    Additionally the session is autosaved in the browser (IndexedDB) and restored after a reload.
@@ -75,7 +76,7 @@ Hide the settings panel (⚙ or `H`) while participants write.
 
 Go to a recorded prompt (or click **Edit** next to a sample in *Saved samples*) and
 
-- change the label in the prompt field,
+- correct the label with **✎** in the top bar (`Enter` confirms, `Esc` discards),
 - **Undo** removes strokes from the end,
 - **Clear**, then write the sample again (re-recording, new timing).
 
@@ -98,7 +99,7 @@ Only samples listed in `…_session.json` are loaded, so deleted samples do not 
 
 | Key | Action |
 |---|---|
-| `Enter` / `N` | Save & next (Enter also works in the prompt field) |
+| `Enter` / `N` | Save & next |
 | `Z` / `Ctrl+Z` | Undo last stroke |
 | `C` / `Delete` | Clear |
 | `R` | Replay |

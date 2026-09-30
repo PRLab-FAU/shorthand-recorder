@@ -32,11 +32,29 @@ body {
   border-bottom: 1px solid var(--line);
 }
 .prompt-wrap { flex: 1 1 420px; display: flex; align-items: center; gap: 12px; min-width: 0; }
+/* Current prompt, read-only. Fixed height (two lines) so the writing field does not
+   change size between prompts; long prompts get a smaller font instead. */
+.prompt-view {
+  flex: 1;
+  min-width: 0;
+  height: 60px;
+  display: flex;
+  align-items: safe center; /* long text scrolls instead of being cut off at the top */
+  padding: 0 4px;
+  font-size: 24px;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+}
+.prompt-view.long { font-size: 19px; }
+.prompt-view.xlong { font-size: 15px; }
+.prompt-view.empty { color: var(--muted); font-size: 16px; font-style: italic; }
 #prompt {
   flex: 1;
   min-width: 0;
-  font-size: 30px;
-  padding: 6px 12px;
+  height: 48px;
+  font-size: 20px;
+  padding: 4px 10px;
   border: 1px solid var(--line);
   border-radius: 8px;
   color: var(--text);
@@ -73,7 +91,7 @@ body.panel-hidden #panel { display: none; }
   position: relative;
   margin: 10px;
   background: #fff;
-  border: 1px solid var(--line);
+  border: 2px solid var(--line); /* same width in all states, so the writing field keeps its size */
   border-radius: 6px;
   overflow: hidden;
   cursor: crosshair;
@@ -148,9 +166,9 @@ code { font-size: 12px; }
 #sample-list li.current { background: #fff4e5; }
 
 /* ---- showing / correcting a saved sample ---- */
-body.viewing #stage { border: 2px solid #3a9b5c; }
+body.viewing #stage { border-color: #3a9b5c; }
 body.viewing .counter { color: #2e7d4c; font-weight: 600; }
-body.editing #stage { border: 2px solid #e0892f; }
+body.editing #stage { border-color: #e0892f; }
 body.editing .counter { color: #b8661a; font-weight: 600; }
 button:disabled { opacity: 0.4; cursor: default; }
 

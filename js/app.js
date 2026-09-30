@@ -2,7 +2,7 @@
 (() => {
   const { PHASE, COLS, C } = Render;
   // Bump on every deployed change; stored in each sample.
-  const APP_VERSION = '0.6.0';
+  const APP_VERSION = '0.7.0';
   const $ = (id) => document.getElementById(id);
   const round = (v, d) => { const f = 10 ** d; return Math.round(v * f) / f; };
   const pad = (n) => String(n).padStart(4, '0');
@@ -389,7 +389,7 @@
     if (state.repeatCount >= repeats()) {
       if (state.prompts.length) { goTo(state.promptIndex + 1, true); return; }
       state.repeatCount = 0;
-      $('prompt').value = '';
+      setPrompt('');
     }
     redraw(); refreshUI(); updateStatus(); persistState();
   }
@@ -422,7 +422,7 @@
       openSample(done[done.length - 1], true);
     } else {
       state.repeatCount = done.length;
-      $('prompt').value = state.prompts[state.promptIndex] ?? '';
+      setPrompt(state.prompts[state.promptIndex] ?? '');
       if (state.promptIndex >= n) toast('All prompts done ✓', 3000);
     }
     refreshUI(); redraw(); updateStatus(); persistState();
@@ -434,7 +434,7 @@
     editing = { sample, nav, savedPrompt, reRecord: false, dirty: false };
     const points = sample.points.map((q) => q.slice());
     cur = { points, strokes: points.reduce((m, q) => Math.max(m, q[C.stroke] + 1), 0), t0: null, startEpoch: null };
-    $('prompt').value = sample.prompt;
+    setPrompt(sample.prompt);
   }
 
   function markDirty() {
@@ -452,7 +452,7 @@
   }
 
   function endEdit() {
-    $('prompt').value = editing.savedPrompt;
+    setPrompt(editing.savedPrompt);
     editing = null;
     cur = newCurrent();
     refreshUI(); redraw(); updateStatus(); persistState();
@@ -526,6 +526,50 @@
     replayShown = false;
   }
 
+  // ---------------------------------------------------------------- prompt display (top bar)
+  // The top bar shows the current prompt read-only; ✎ opens a small editor for the label
+  // (correcting a recorded sample, or typing a prompt without a list).
+  function setPrompt(text) {
+    const inp = $('prompt');
+    inp.value = text;
+    if (!inp.hidden) { inp.hidden = true; $('prompt-view').hidden = false; }
+    renderPromptView();
+  }
+
+  function renderPromptView() {
+    const t = $('prompt').value.trim(), v = $('prompt-view');
+    const done = state.prompts.length && state.promptIndex >= state.prompts.length;
+    v.textContent = t || (done ? 'All prompts done ✓' : 'No prompt – load a list, or press ✎ to type one');
+    v.title = t;
+    v.classList.toggle('empty', !t);
+    v.classList.toggle('long', t.length > 40);
+    v.classList.toggle('xlong', t.length > 90);
+  }
+
+  let labelBackup = '';
+  function openLabelEditor() {
+    const inp = $('prompt');
+    if (active || !inp.hidden) return;
+    labelBackup = inp.value;
+    $('prompt-view').hidden = true;
+    inp.hidden = false;
+    inp.focus();
+    inp.select();
+  }
+
+  function closeLabelEditor(commit) {
+    const inp = $('prompt');
+    if (inp.hidden) return;
+    if (!commit) inp.value = labelBackup;
+    inp.hidden = true;
+    $('prompt-view').hidden = false;
+    renderPromptView();
+    if (commit && inp.value !== labelBackup) {
+      if (editing) markDirty(); // label correction of a recorded sample
+      else persistState();
+    }
+  }
+
   // ---------------------------------------------------------------- prompts
   const parsePrompts = (text) =>
     text.replace(/^﻿/, '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
@@ -589,6 +633,7 @@
     $('btn-prev').disabled = !n || state.promptIndex <= 0;
     $('btn-fwd').disabled = !n || state.promptIndex >= n;
     updateCounter();
+    renderPromptView();
     renderPromptItems();
     renderSampleList();
   }
@@ -607,6 +652,11 @@
     scheduleSessionWrite();
     if (resetIndex) { goTo(0, true); return; }
     state.promptIndex = Math.min(state.promptIndex, state.prompts.length);
+    // Show the (possibly changed) current prompt, unless writing or a recording is on screen.
+    if (!editing && cur.strokes === 0) {
+      state.repeatCount = Math.min(samplesAt(state.promptIndex).length, repeats() - 1);
+      setPrompt(state.prompts[state.promptIndex] ?? '');
+    }
     refreshUI();
     persistState();
   }
@@ -903,7 +953,7 @@
     cur = newCurrent();
     fillSessionInputs();
     if (state.prompts.length) goTo(state.promptIndex, true);
-    else { state.repeatCount = 0; $('prompt').value = ''; refreshUI(); redraw(); updateStatus(); }
+    else { state.repeatCount = 0; setPrompt(''); refreshUI(); redraw(); updateStatus(); }
     if (storeOk) {
       try {
         await Store.clearSamples();
@@ -936,7 +986,7 @@
     state.promptIndex = 0;
     state.repeatCount = 0;
     $('prompt-list').value = '';
-    $('prompt').value = '';
+    setPrompt('');
     listEditMode = false;
     cur = newCurrent();
     if (storeOk) { try { await Store.clearSamples(); } catch (err) { autosaveFailed(err); } }
@@ -1024,10 +1074,8 @@
     });
     $('btn-panel').addEventListener('click', () => document.body.classList.toggle('panel-hidden'));
 
-    $('prompt').addEventListener('input', () => {
-      if (editing) markDirty(); // label correction
-      else persistState();
-    });
+    $('btn-label').addEventListener('click', openLabelEditor);
+    $('prompt').addEventListener('blur', () => closeLabelEditor(true));
     $('btn-cancel').addEventListener('click', cancelEdit);
     $('btn-load-folder').addEventListener('click', loadFromFolder);
     $('btn-load-folder').disabled = !window.showDirectoryPicker;
@@ -1036,7 +1084,10 @@
       if (e.target.files[0]) loadFromFile(e.target.files[0]);
       e.target.value = '';
     });
-    $('prompt-list').addEventListener('input', (e) => setPromptList(e.target.value, false));
+    $('prompt-list').addEventListener('input', (e) => {
+      listEditMode = true; // stay in the text view while typing, even when the list was empty
+      setPromptList(e.target.value, false);
+    });
     $('btn-load').addEventListener('click', () => $('file-prompts').click());
     $('btn-export-prompts').addEventListener('click', exportPrompts);
     $('file-prompts').addEventListener('change', (e) => {
@@ -1093,7 +1144,11 @@
     // Keyboard shortcuts (can be mapped to the Cintiq ExpressKeys).
     document.addEventListener('keydown', (e) => {
       const tag = e.target.tagName;
-      if (e.key === 'Enter' && e.target.id === 'prompt') { e.preventDefault(); saveAndNext(); return; }
+      if (e.target.id === 'prompt') {
+        if (e.key === 'Enter') { e.preventDefault(); closeLabelEditor(true); }
+        if (e.key === 'Escape') { e.preventDefault(); closeLabelEditor(false); }
+        return;
+      }
       if (e.key === 'Escape' && editing) { e.preventDefault(); cancelEdit(); return; }
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.altKey || e.metaKey) return;
       const key = e.key.toLowerCase();
@@ -1134,7 +1189,7 @@
       $('prompt-list').value = restored.promptsText || '';
       state.prompts = parsePrompts($('prompt-list').value);
       state.promptIndex = Math.min(restored.promptIndex || 0, state.prompts.length);
-      if (!state.prompts.length) $('prompt').value = restored.promptValue ?? '';
+      if (!state.prompts.length) setPrompt(restored.promptValue ?? '');
       if (state.samples.length) toast(`Restored session ${state.session.id} with ${state.samples.length} samples`, 3000);
     } else {
       state.session = newSessionObj();

@@ -9,8 +9,10 @@
 <body>
   <header id="topbar">
     <div class="prompt-wrap">
-      <input id="prompt" type="text" placeholder="Type the letter / word / sentence to write…"
-             autocomplete="off" spellcheck="false" aria-label="Prompt">
+      <div id="prompt-view" class="prompt-view" aria-live="polite"></div>
+      <input id="prompt" type="text" placeholder="Label of this sample…"
+             autocomplete="off" spellcheck="false" aria-label="Prompt / label" hidden>
+      <button id="btn-label" class="icon" title="Edit the label (e.g. to correct a recorded sample)" aria-label="Edit label">✎</button>
       <button id="btn-prev" class="icon" title="Previous prompt (← / B)" aria-label="Previous prompt">◀</button>
       <span id="counter" class="counter"></span>
       <button id="btn-fwd" class="icon" title="Next prompt, without saving (→ / S)" aria-label="Next prompt">▶</button>
