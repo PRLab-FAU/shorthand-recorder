@@ -45,8 +45,8 @@
         <div class="row">
           <button id="btn-new-session" class="small">New session…</button>
           <button id="btn-load-folder" class="small" title="Load a session from its output folder and continue there">Load from folder…</button>
-          <button id="btn-load-file" class="small" title="Load a session from an “…_all.json” export">Load from file…</button>
-          <input id="file-session" type="file" accept=".json,application/json" hidden>
+          <button id="btn-load-file" class="small" title="Load a session from its .zip file">Load from file…</button>
+          <input id="file-session" type="file" accept=".zip,.json,application/zip,application/json" hidden>
         </div>
       </details>
 
@@ -124,10 +124,10 @@
         <summary>Output</summary>
         <div class="row" id="folder-row">
           <button id="btn-folder" class="small">Choose output folder…</button>
-          <span id="folder-info" class="info">Each sample is saved there as JSON immediately; exports go there too.</span>
+          <span id="folder-info" class="info">The session is saved there as one .zip file after every change; exports go there too.</span>
         </div>
         <div class="row">
-          <button id="btn-export-json" class="small">Export JSON</button>
+          <button id="btn-export-session" class="small" title="Save the whole session as one .zip file (plus the prompt list)">Export session</button>
           <button id="btn-export-csv" class="small">Export CSV</button>
           <button id="btn-export-png" class="small">Export PNG</button>
         </div>
@@ -153,10 +153,23 @@
 
   <dialog id="chooser">
     <h3 id="chooser-title"></h3>
+    <p id="chooser-msg" class="info" hidden></p>
     <div id="chooser-list"></div>
     <button id="chooser-cancel" class="small">Cancel</button>
   </dialog>
 
+  <dialog id="writer-dialog">
+    <h3>Writer ID</h3>
+    <p class="info">Please enter the ID of the person writing (e.g. W01) before recording.<br>
+      Use a pseudonymous ID, not the name.</p>
+    <div class="row">
+      <input id="writer-dialog-input" type="text" autocomplete="off" spellcheck="false" placeholder="e.g. W01" aria-label="Writer ID">
+      <button id="writer-dialog-ok" class="small primary">OK</button>
+      <button id="writer-dialog-cancel" class="small">Cancel</button>
+    </div>
+  </dialog>
+
+  <script src="js/zip.js"></script>
   <script src="js/storage.js"></script>
   <script src="js/render.js"></script>
   <script src="js/app.js"></script>

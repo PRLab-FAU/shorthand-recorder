@@ -2,7 +2,7 @@
 (() => {
   const { PHASE, COLS, C } = Render;
   // Bump on every deployed change; stored in each sample.
-  const APP_VERSION = '0.8.0';
+  const APP_VERSION = '0.9.0';
   const $ = (id) => document.getElementById(id);
   const round = (v, d) => { const f = 10 ** d; return Math.round(v * f) / f; };
   const pad = (n) => String(n).padStart(4, '0');
@@ -152,6 +152,7 @@
     repeatCount: 0,
     samples: [],
     dirHandle: null,
+    diskDirty: false, // saved samples/changes that are not yet in a file on disk
   };
   let storeOk = true;
 
@@ -163,10 +164,22 @@
   // Correcting a saved sample: { sample, savedPrompt, reRecord, dirty }
   let editing = null;
 
+  const p2 = (n) => String(Math.floor(Math.abs(n))).padStart(2, '0');
+
+  // ISO 8601 in local time with UTC offset, e.g. 2026-09-30T11:13:16.123+02:00
+  function localIso(d = new Date()) {
+    const off = -d.getTimezoneOffset();
+    return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}T${p2(d.getHours())}:${p2(d.getMinutes())}:` +
+      `${p2(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, '0')}${off >= 0 ? '+' : '-'}${p2(off / 60)}:${p2(off % 60)}`;
+  }
+
   function newSessionObj(system) {
     const d = new Date();
-    const id = 'S' + d.toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
-    return { id, created: d.toISOString(), writerId: '', system: system || 'Gabelsberger', notes: '', nextSeq: 1 };
+    const id = `S${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}`;
+    return {
+      id, created: localIso(d), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      writerId: '', system: system || 'Gabelsberger', notes: '', nextSeq: 1,
+    };
   }
 
   async function persistState() {
@@ -178,6 +191,7 @@
         promptIndex: state.promptIndex,
         repeatCount: state.repeatCount,
         promptValue: $('prompt').value,
+        diskDirty: state.diskDirty,
       });
     } catch (err) { autosaveFailed(err); }
   }
@@ -237,6 +251,7 @@
     if (active) return;
     if (!accept(e)) return;
     if (isEraser(e)) { hint('The eraser end is ignored – use Undo or Clear.'); return; }
+    if (!state.session.writerId.trim()) { askWriterId(); return; }
     if (editing && !editing.reRecord && cur.strokes > 0) {
       // New strokes would have no valid timing relative to the old recording.
       hint('Editing a saved sample: Undo removes strokes, Clear lets you write it again.');
@@ -330,8 +345,8 @@
       ...(listPrompt !== null && listPrompt !== prompt ? { listPrompt } : {}),
       promptIndex: replaces ? replaces.promptIndex : state.promptIndex < state.prompts.length ? state.promptIndex : null,
       repetition: replaces ? replaces.repetition : state.repeatCount + 1,
-      recordedAt: new Date(cur.startEpoch).toISOString(),
-      ...(replaces ? { editedAt: new Date().toISOString() } : {}),
+      recordedAt: localIso(new Date(cur.startEpoch)),
+      ...(replaces ? { editedAt: localIso() } : {}),
       appVersion: APP_VERSION,
       canvas: { widthPx: stageW, heightPx: stageH, pxPerMm: round(pxPerMm(), 5), devicePixelRatio: dpr },
       guides: geometry(),
@@ -389,7 +404,7 @@
 
   async function persistSample(sample) {
     if (storeOk) { try { await Store.putSample(sample); } catch (err) { autosaveFailed(err); } }
-    await writeToFolder(sample);
+    await markChanged();
   }
 
   // Saves whatever is on screen before moving elsewhere: new writing becomes a sample,
@@ -415,7 +430,10 @@
     if (navBusy || active || !state.prompts.length) return;
     navBusy = true;
     try {
-      if (await saveCurrent()) goTo(i, true);
+      if (await saveCurrent()) {
+        goTo(i, true);
+        if (state.promptIndex >= state.prompts.length) remindSave();
+      }
     } finally {
       navBusy = false;
     }
@@ -426,7 +444,11 @@
   function advance() {
     state.repeatCount++;
     if (state.repeatCount >= repeats()) {
-      if (state.prompts.length) { goTo(state.promptIndex + 1, true); return; }
+      if (state.prompts.length) {
+        goTo(state.promptIndex + 1, true);
+        if (state.promptIndex >= state.prompts.length) remindSave();
+        return;
+      }
       state.repeatCount = 0;
       setPrompt('');
     }
@@ -517,7 +539,7 @@
       // Label changes and removed strokes; the remaining data is kept as recorded.
       const prompt = $('prompt').value.trim();
       const listPrompt = listEntryOf(old);
-      updated = { ...old, prompt, points: cur.points, stats: stats(cur.points), editedAt: new Date().toISOString() };
+      updated = { ...old, prompt, points: cur.points, stats: stats(cur.points), editedAt: localIso() };
       delete updated.listPrompt;
       if (listPrompt !== null && listPrompt !== prompt) updated.listPrompt = listPrompt;
     }
@@ -525,7 +547,7 @@
     Object.assign(editing, { sample: updated, dirty: false, reRecord: false });
     toast(`Updated #${updated.seq}${updated.prompt ? ` – ${updated.prompt}` : ''}`);
     if (storeOk) { try { await Store.putSample(updated); } catch (err) { autosaveFailed(err); } }
-    await writeToFolder(updated);
+    await markChanged();
     return true;
   }
 
@@ -679,18 +701,9 @@
     renderSampleList();
   }
 
-  let sessionWriteTimer = null;
-  function scheduleSessionWrite() {
-    if (!state.dirHandle) return;
-    clearTimeout(sessionWriteTimer);
-    sessionWriteTimer = setTimeout(() => writeSessionFile().catch((err) => {
-      toast(`Writing to the output folder failed: ${err.message}`, 6000);
-    }), 1000);
-  }
-
   function setPromptList(text, resetIndex) {
     state.prompts = parsePrompts(text);
-    scheduleSessionWrite();
+    markChanged(1000); // debounced: the list may be typed
     if (resetIndex) { goTo(0, true); return; }
     state.promptIndex = Math.min(state.promptIndex, state.prompts.length);
     // Show the (possibly changed) current prompt, unless writing or a recording is on screen.
@@ -714,6 +727,8 @@
   }
 
   // ---------------------------------------------------------------- output
+  // A session is one file <session>.zip containing <session>.json (all samples);
+  // the prompt list is written next to it as <session>_prompts.txt.
   function download(blob, name) {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -739,27 +754,85 @@
     }
     return JSON.stringify(value) ?? 'null';
   }
-  const jsonBlob = (data) => new Blob([toJson(data) + '\n'], { type: 'application/json' });
 
-  function sessionHeader() {
+  const sessionZipName = () => `${state.session.id}.zip`;
+  const promptsFileName = () => `${state.session.id}_prompts.txt`;
+  const promptsBlob = () => new Blob([state.prompts.join('\n') + '\n'], { type: 'text/plain;charset=utf-8' });
+
+  function sessionData() {
     const { environment: env, ...session } = state.session;
     return {
       format: 'shorthand-recorder',
-      version: 2,
-      exportedAt: new Date().toISOString(),
+      version: 3,
+      savedAt: localIso(),
       session,
       environment: env ?? environment(),
       progress: { promptIndex: state.promptIndex, repeatCount: state.repeatCount },
+      promptsFile: state.prompts.length ? promptsFileName() : null,
+      prompts: state.prompts, // also inline, so the .zip alone is complete
       units: {
         t: 'ms since the first pen-down of the sample',
         x_y: 'CSS px from the top-left corner of the writing field, y downwards; mm = px / canvas.pxPerMm',
         pressure: '0..1',
         tilt_twist: 'degrees',
         guides: 'mm from the top of the writing field; helper line of level l lies l * levelMm above the baseline',
+        timestamps: 'local time with UTC offset',
       },
       columns: COLS,
       phases: { 0: 'down', 1: 'move', 2: 'up', 3: 'hover' },
+      samples: state.samples,
     };
+  }
+
+  const sessionZip = () => Zip.create([{ name: `${state.session.id}.json`, data: toJson(sessionData()) + '\n' }]);
+
+  async function readSessionZip(blob) {
+    const entry = (await Zip.read(blob)).find((e) => e.name.endsWith('.json'));
+    if (!entry) throw new Error('no session JSON inside the ZIP file');
+    return JSON.parse(new TextDecoder().decode(entry.bytes));
+  }
+
+  async function writeFile(name, data) {
+    const fh = await state.dirHandle.getFileHandle(name, { create: true });
+    const w = await fh.createWritable();
+    await w.write(data);
+    await w.close();
+  }
+
+  async function writeSessionToFolder() {
+    if (state.prompts.length) await writeFile(promptsFileName(), promptsBlob());
+    await writeFile(sessionZipName(), await sessionZip());
+  }
+
+  // Keeps the session file in the output folder up to date. Writes never overlap; changes
+  // arriving during a write trigger one more write afterwards.
+  let folderWrite = null, folderPending = false;
+  function syncFolder() {
+    if (!state.dirHandle) return Promise.resolve();
+    if (folderWrite) { folderPending = true; return folderWrite; }
+    folderWrite = (async () => {
+      try {
+        do { folderPending = false; await writeSessionToFolder(); } while (folderPending);
+        state.diskDirty = false;
+      } catch (err) {
+        console.error(err);
+        toast(`Writing to the output folder failed: ${err.message}`, 6000);
+      } finally {
+        folderWrite = null;
+        updateStatus();
+        persistState();
+      }
+    })();
+    return folderWrite;
+  }
+
+  // Something changed that is not yet in a file on disk.
+  let changeTimer = null;
+  function markChanged(delayMs = 0) {
+    state.diskDirty = true;
+    clearTimeout(changeTimer);
+    if (delayMs) { changeTimer = setTimeout(syncFolder, delayMs); return Promise.resolve(); }
+    return syncFolder();
   }
 
   // Writes to the output folder if one is chosen, otherwise downloads.
@@ -768,23 +841,24 @@
       try {
         await writeFile(name, blob);
         toast(`Saved ${name} in “${state.dirHandle.name}”`, 3000);
-        return;
+        return true;
       } catch (err) {
         console.error(err);
         toast(`Writing to the output folder failed (${err.message}) – downloading instead`, 5000);
       }
     }
     download(blob, name);
+    return true;
   }
 
-  function exportJson() {
+  async function exportSession() {
     if (!state.samples.length) { toast('No saved samples yet'); return; }
-    // Self-contained: the prompt list is included instead of linked.
-    saveOutput(`${state.session.id}_all.json`, jsonBlob({ ...sessionHeader(), prompts: state.prompts, samples: state.samples }));
+    await saveOutput(sessionZipName(), await sessionZip());
+    if (state.prompts.length) await saveOutput(promptsFileName(), promptsBlob());
+    if (!state.dirHandle) toast(`Downloaded ${sessionZipName()} – keep it with the other recordings`, 4000);
+    state.diskDirty = false;
+    updateStatus(); persistState();
   }
-
-  const promptsFileName = () => `${state.session.id}_prompts.txt`;
-  const promptsBlob = () => new Blob([state.prompts.join('\n') + '\n'], { type: 'text/plain;charset=utf-8' });
 
   function exportPrompts() {
     if (!state.prompts.length) { toast('The prompt list is empty'); return; }
@@ -807,7 +881,7 @@
           q[C.pressure], q[C.tiltX], q[C.tiltY], q[C.twist], q[C.buttons], q[C.phase], q[C.stroke]].join(',')}`);
       }
     }
-    saveOutput(`${state.session.id}_all.csv`, new Blob([out.join('\n') + '\n'], { type: 'text/csv' }));
+    saveOutput(`${state.session.id}.csv`, new Blob([out.join('\n') + '\n'], { type: 'text/csv' }));
   }
 
   async function exportPng() {
@@ -835,58 +909,49 @@
     await saveOutput(`${src.id}.png`, blob);
   }
 
-  async function writeFile(name, data) {
-    const fh = await state.dirHandle.getFileHandle(name, { create: true });
-    const w = await fh.createWritable();
-    await w.write(data);
-    await w.close();
-  }
-
-  // Session index in the output folder; the prompt list is written next to it as .txt.
-  async function writeSessionFile() {
-    if (state.prompts.length) await writeFile(promptsFileName(), promptsBlob());
-    const data = {
-      ...sessionHeader(),
-      promptsFile: state.prompts.length ? promptsFileName() : null,
-      samples: state.samples.map((s) => ({ id: s.id, prompt: s.prompt, file: `${s.id}.json` })),
-    };
-    await writeFile(`${state.session.id}_session.json`, jsonBlob(data));
-  }
-
-  async function writeToFolder(sample) {
-    if (!state.dirHandle) return;
-    try {
-      await writeFile(`${sample.id}.json`, jsonBlob(sample));
-      await writeSessionFile();
-    } catch (err) {
-      console.error(err);
-      toast(`Writing to the output folder failed: ${err.message}`, 6000);
-    }
+  function setFolder(dir) {
+    state.dirHandle = dir;
+    $('folder-info').textContent = `The session is saved in “${dir.name}” after every change; exports go there too.`;
   }
 
   async function chooseFolder() {
+    let dir;
     try {
-      state.dirHandle = await window.showDirectoryPicker({ id: 'shorthand-recorder', mode: 'readwrite' });
+      dir = await window.showDirectoryPicker({ id: 'shorthand-recorder', mode: 'readwrite' });
     } catch (err) {
       if (err.name !== 'AbortError') toast(`Could not open folder: ${err.message}`, 5000);
+      return false;
+    }
+    setFolder(dir);
+    await markChanged();
+    if (!state.diskDirty) toast(`Output folder: ${dir.name}` + (state.samples.length ? ` – session saved (${state.samples.length} samples)` : ''));
+    updateStatus();
+    return true;
+  }
+
+  // At the end of the prompt list: make sure the recordings end up in a file.
+  async function remindSave() {
+    if (state.dirHandle) await syncFolder();
+    if (!state.samples.length) return;
+    if (state.dirHandle && !state.diskDirty) {
+      toast(`All prompts done ✓ – the session is saved in “${state.dirHandle.name}”`, 4000);
       return;
     }
-    try {
-      for (const s of state.samples) await writeFile(`${s.id}.json`, jsonBlob(s));
-      await writeSessionFile();
-      $('folder-info').textContent = `Samples and exports go to “${state.dirHandle.name}”`;
-      toast(`Output folder: ${state.dirHandle.name}` + (state.samples.length ? ` (${state.samples.length} samples written)` : ''));
-    } catch (err) {
-      toast(`Writing to the output folder failed: ${err.message}`, 6000);
-    }
-    updateStatus();
+    const options = window.showDirectoryPicker ? ['Choose output folder…', `Download ${sessionZipName()}`] : [`Download ${sessionZipName()}`];
+    const i = await choose('All prompts done ✓', options,
+      'The recordings are not saved in a file yet. Please save the session now:');
+    if (i < 0) { toast('Not saved yet – use “Choose output folder…” or “Export session” before closing!', 6000); return; }
+    if (options[i].startsWith('Choose')) await chooseFolder();
+    else await exportSession();
   }
 
   // ---------------------------------------------------------------- loading sessions
   // Small modal list to pick one of several options; resolves to the index or -1.
-  function choose(title, options) {
+  function choose(title, options, message = '') {
     const dlg = $('chooser');
     $('chooser-title').textContent = title;
+    $('chooser-msg').textContent = message;
+    $('chooser-msg').hidden = !message;
     const list = $('chooser-list');
     list.replaceChildren();
     return new Promise((resolve) => {
@@ -907,10 +972,11 @@
     if (!discardOk()) return false;
     const n = state.samples.length;
     return !n || confirm(`Load another session?\n\nThe current session (${n} samples) is replaced in the app. ` +
-      'Its files in the output folder are not touched – export it first if it is only in the browser.');
+      (state.diskDirty ? 'It is NOT saved in a file yet – export it first!' : 'Its files are not touched.'));
   }
 
-  const readJson = async (dir, name) => JSON.parse(await (await (await dir.getFileHandle(name)).getFile()).text());
+  const fileIn = async (dir, name) => (await dir.getFileHandle(name)).getFile();
+  const readJson = async (dir, name) => JSON.parse(await (await fileIn(dir, name)).text());
 
   async function loadFromFolder() {
     if (active || !confirmReplace()) return;
@@ -924,31 +990,41 @@
     try {
       const names = [];
       for await (const [name, h] of dir.entries()) if (h.kind === 'file') names.push(name);
-      const sessionFiles = names.filter((n) => n.endsWith('_session.json')).sort().reverse();
-      if (!sessionFiles.length) { toast('No session in this folder (…_session.json not found)', 5000); return; }
+      // Current format: <session>.zip; older versions: <session>_session.json + one file per sample.
+      const sessions = names.filter((n) => /^S\d{8}-\d{6}\.zip$/.test(n)).map((n) => ({ id: n.slice(0, -4), file: n, zip: true }));
+      for (const n of names.filter((x) => x.endsWith('_session.json'))) {
+        const id = n.replace('_session.json', '');
+        if (!sessions.some((x) => x.id === id)) sessions.push({ id, file: n, zip: false });
+      }
+      sessions.sort((a, b) => (a.id < b.id ? 1 : -1));
+      if (!sessions.length) { toast('No session in this folder (no S…zip file found)', 5000); return; }
       let pick = 0;
-      if (sessionFiles.length > 1) {
-        pick = await choose('Which session?', sessionFiles.map((n) => n.replace('_session.json', '')));
+      if (sessions.length > 1) {
+        pick = await choose('Which session?', sessions.map((x) => x.id));
         if (pick < 0) return;
       }
-      const header = await readJson(dir, sessionFiles[pick]);
-      const samples = [], missing = [];
-      if (header.promptsFile) {
-        try {
-          header.prompts = parsePrompts(await (await (await dir.getFileHandle(header.promptsFile)).getFile()).text());
-        } catch { missing.push(header.promptsFile); }
+      const chosen = sessions[pick], missing = [];
+      let header, samples, seqOnDisk = [];
+      if (chosen.zip) {
+        header = await readSessionZip(await fileIn(dir, chosen.file));
+        samples = header.samples;
+      } else {
+        header = await readJson(dir, chosen.file);
+        samples = [];
+        for (const entry of header.samples || []) {
+          try { samples.push(await readJson(dir, entry.file)); } catch { missing.push(entry.file); }
+        }
+        // Never reuse a sequence number whose (old) sample file is still in the folder.
+        seqOnDisk = names.map((n) => n.match(new RegExp(`^${chosen.id}_(\\d+)\\.json$`))).filter(Boolean).map((m) => +m[1]);
       }
-      for (const entry of header.samples || []) {
-        try { samples.push(await readJson(dir, entry.file)); } catch { missing.push(entry.file); }
+      if (header.promptsFile && names.includes(header.promptsFile)) {
+        header.prompts = parsePrompts(await (await fileIn(dir, header.promptsFile)).text());
       }
-      // Never reuse a sequence number whose file is still in the folder (e.g. deleted samples).
-      const id = header.session.id;
-      const seqOnDisk = names.map((n) => n.match(new RegExp(`^${id}_(\\d+)\\.json$`))).filter(Boolean).map((m) => +m[1]);
       await applyLoaded(header, samples, seqOnDisk);
-      state.dirHandle = dir;
-      $('folder-info').textContent = `Samples and exports go to “${dir.name}”`;
-      updateStatus();
-      toast(`Loaded session ${id}: ${samples.length} samples` +
+      setFolder(dir);
+      state.diskDirty = !chosen.zip; // an old-format session is rewritten as .zip on the next change
+      updateStatus(); persistState();
+      toast(`Loaded session ${chosen.id}: ${samples.length} samples` +
         (missing.length ? ` – ${missing.length} files missing: ${missing.join(', ')}` : ''), missing.length ? 8000 : 3000);
     } catch (err) {
       console.error(err);
@@ -956,26 +1032,24 @@
     }
   }
 
-  function loadFromFile(file) {
+  async function loadFromFile(file) {
     if (active || !confirmReplace()) return;
-    const reader = new FileReader();
-    reader.onload = async () => {
-      try {
-        const data = JSON.parse(reader.result);
-        if (data.format !== 'shorthand-recorder' || !data.session || !Array.isArray(data.samples)) {
-          throw new Error('not a shorthand-recorder export');
-        }
-        if (data.samples.length && !data.samples[0].points) {
-          toast('This is a session index file – use “Load from folder…” for it.', 6000);
-          return;
-        }
-        await applyLoaded(data, data.samples, []);
-        toast(`Loaded session ${data.session.id}: ${data.samples.length} samples. Choose an output folder to continue saving files.`, 5000);
-      } catch (err) {
-        toast(`Could not load ${file.name}: ${err.message}`, 6000);
+    try {
+      const data = file.name.toLowerCase().endsWith('.zip') ? await readSessionZip(file) : JSON.parse(await file.text());
+      if (data.format !== 'shorthand-recorder' || !data.session || !Array.isArray(data.samples)) {
+        throw new Error('not a shorthand-recorder session');
       }
-    };
-    reader.readAsText(file, 'utf-8');
+      if (data.samples.length && !data.samples[0].points) {
+        toast('This is a session index file – use “Load from folder…” for it.', 6000);
+        return;
+      }
+      await applyLoaded(data, data.samples, []);
+      state.diskDirty = false; // it came from a file
+      updateStatus(); persistState();
+      toast(`Loaded session ${data.session.id}: ${data.samples.length} samples. Choose an output folder to continue saving.`, 5000);
+    } catch (err) {
+      toast(`Could not load ${file.name}: ${err.message}`, 6000);
+    }
   }
 
   async function applyLoaded(header, samples, seqOnDisk) {
@@ -988,7 +1062,7 @@
       nextSeq: Math.max(header.session.nextSeq || 0, maxSeq + 1),
     };
     state.samples = samples;
-    if (Array.isArray(header.prompts)) $('prompt-list').value = header.prompts.join('\n');
+    $('prompt-list').value = Array.isArray(header.prompts) ? header.prompts.join('\n') : '';
     state.prompts = parsePrompts($('prompt-list').value);
     state.promptIndex = Math.min(header.progress?.promptIndex ?? 0, state.prompts.length);
     cur = newCurrent();
@@ -1004,9 +1078,29 @@
     persistState();
   }
 
+  // ---------------------------------------------------------------- writer ID
+  // Asked before the first stroke of a session, so no recording is saved without it.
+  function askWriterId() {
+    const dlg = $('writer-dialog');
+    if (dlg.open) return;
+    $('writer-dialog-input').value = '';
+    dlg.showModal();
+    $('writer-dialog-input').focus();
+  }
+
+  function confirmWriterId() {
+    const v = $('writer-dialog-input').value.trim();
+    if (!v) { $('writer-dialog-input').focus(); return; }
+    state.session.writerId = v;
+    $('writer-dialog').close();
+    fillSessionInputs(); updateStatus(); persistState();
+    toast(`Writer ID ${v} – you can start writing`, 2500);
+  }
+
   // ---------------------------------------------------------------- session & list
   function fillSessionInputs() {
     $('writer').value = state.session.writerId;
+    $('writer').classList.toggle('missing', !state.session.writerId.trim());
     $('system').value = state.session.system;
     $('notes').value = state.session.notes;
     $('session-id').textContent = state.session.id;
@@ -1016,8 +1110,10 @@
     const n = state.samples.length;
     if (!discardOk()) return;
     const lines = [];
-    if (n) lines.push(`The ${n} saved samples of this session will be removed from the browser autosave. ` +
-      'Export them first, unless they are already in the output folder.');
+    if (n && state.diskDirty) lines.push(`⚠ The ${n} samples of this session are NOT saved in a file yet and will be lost. ` +
+      'Cancel and use “Export session” or “Choose output folder…” first.');
+    else if (n) lines.push(`The ${n} samples of this session are saved in ${state.dirHandle ? `“${state.dirHandle.name}”` : 'the exported file'} ` +
+      'and are removed from the app.');
     if (state.prompts.length) lines.push('The prompt list is cleared as well – use “Export .txt” first if you want to reuse it.');
     if (lines.length && !confirm(`Start a new session?\n\n${lines.join('\n\n')}`)) return;
     editing = null;
@@ -1030,21 +1126,22 @@
     setPrompt('');
     listEditMode = false;
     cur = newCurrent();
+    state.diskDirty = false;
     if (storeOk) { try { await Store.clearSamples(); } catch (err) { autosaveFailed(err); } }
     fillSessionInputs(); refreshUI(); redraw(); updateStatus(); persistState();
-    toast(`New session ${state.session.id}`);
+    toast(`New session ${state.session.id} – please enter the writer ID`, 3000);
   }
 
   async function deleteSample(s) {
     if (!confirm(`Delete sample #${s.seq} (${s.prompt || 'no prompt'})?` +
-      (state.dirHandle ? '\nIts file stays in the output folder but is no longer part of the session.' : ''))) return;
+      '\nIt is also removed from the session file.')) return;
     state.samples = state.samples.filter((x) => x !== s);
     if (editing && editing.sample === s) {
       if (editing.nav) goTo(state.promptIndex, true); else endEdit();
     } else refreshUI();
     updateStatus();
     if (storeOk) { try { await Store.deleteSample(s.id); } catch (err) { autosaveFailed(err); } }
-    if (state.dirHandle) { try { await writeSessionFile(); } catch { /* reported on next write */ } }
+    await markChanged();
   }
 
   function renderSampleList() {
@@ -1086,6 +1183,7 @@
     if (rate) parts.push(`pen rate ≈ ${rate} Hz`);
     parts.push(storeOk ? 'autosave on' : 'AUTOSAVE OFF');
     parts.push(state.dirHandle ? `folder: ${state.dirHandle.name}` : 'no output folder');
+    if (state.diskDirty && state.samples.length) parts.push('⚠ NOT SAVED TO A FILE');
     parts.push(`v${APP_VERSION}`);
     $('status').textContent = parts.join('  ·  ');
   }
@@ -1119,6 +1217,11 @@
     $('btn-label').addEventListener('click', openLabelEditor);
     $('prompt').addEventListener('blur', () => closeLabelEditor(true));
     $('btn-cancel').addEventListener('click', cancelEdit);
+    $('writer-dialog-ok').addEventListener('click', confirmWriterId);
+    $('writer-dialog-cancel').addEventListener('click', () => $('writer-dialog').close());
+    $('writer-dialog-input').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); confirmWriterId(); }
+    });
     $('btn-load-folder').addEventListener('click', loadFromFolder);
     $('btn-load-folder').disabled = !window.showDirectoryPicker;
     $('btn-load-file').addEventListener('click', () => $('file-session').click());
@@ -1139,8 +1242,10 @@
 
     const sessionField = (id, key) => $(id).addEventListener('input', (e) => {
       state.session[key] = e.target.value;
+      $('writer').classList.toggle('missing', !state.session.writerId.trim());
       updateStatus();
       persistState();
+      if (state.samples.length) markChanged(1000); // metadata is part of the session file
     });
     sessionField('writer', 'writerId');
     sessionField('system', 'system');
@@ -1179,7 +1284,7 @@
     if (window.showDirectoryPicker) $('btn-folder').addEventListener('click', chooseFolder);
     else $('folder-info').textContent = 'Writing to a folder needs Chrome or Edge – use Export instead.';
     $('btn-folder').disabled = !window.showDirectoryPicker;
-    $('btn-export-json').addEventListener('click', exportJson);
+    $('btn-export-session').addEventListener('click', exportSession);
     $('btn-export-csv').addEventListener('click', exportCsv);
     $('btn-export-png').addEventListener('click', exportPng);
 
@@ -1206,7 +1311,7 @@
     });
 
     window.addEventListener('beforeunload', (e) => {
-      if (editing ? editing.dirty : cur.strokes > 0) e.preventDefault();
+      if ((editing ? editing.dirty : cur.strokes > 0) || (state.diskDirty && state.samples.length)) e.preventDefault();
     });
     new ResizeObserver(resize).observe(stage);
     window.addEventListener('resize', resize);
@@ -1232,6 +1337,7 @@
       state.prompts = parsePrompts($('prompt-list').value);
       state.promptIndex = Math.min(restored.promptIndex || 0, state.prompts.length);
       if (!state.prompts.length) setPrompt(restored.promptValue ?? '');
+      state.diskDirty = !!restored.diskDirty;
       if (state.samples.length) toast(`Restored session ${state.session.id} with ${state.samples.length} samples`, 3000);
     } else {
       state.session = newSessionObj();

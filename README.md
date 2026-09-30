@@ -46,14 +46,18 @@ Recalibrate when the display resolution, OS scaling or browser zoom changes.
 
 ## Workflow
 
-1. *Session*: enter a writer ID (the shorthand system is preset to Gabelsberger).
+1. *Session*: enter a writer ID (the shorthand system is preset to Gabelsberger). If it is
+   missing, the app asks for it at the first pen stroke – nothing is recorded without it.
 2. *Prompts*: type one prompt per line or load a `.txt` file (UTF‑8, one sample per row).
    The top bar shows the current prompt (read-only; long prompts get a smaller font).
    Without a list, press **✎** in the top bar and type the prompt.
    *Repetitions per prompt* lets each prompt be written several times.
-3. *Output*: choose an output folder – every sample is written as a JSON file right after saving.
-   Additionally the session is autosaved in the browser (IndexedDB) and restored after a reload.
-   *Export JSON / CSV / PNG* also write into that folder (without a folder they are downloaded).
+3. *Output*: choose an output folder – the session file (`<session>.zip`) is rewritten there
+   after every change. Additionally the session is autosaved in the browser (IndexedDB) and
+   restored after a reload. *Export session / CSV / PNG* also write into that folder (without a
+   folder they are downloaded). As long as recordings are not in a file, the status bar shows
+   **⚠ NOT SAVED TO A FILE**, the browser warns when the page is closed, and at the end of the
+   prompt list a dialog asks to choose a folder or download the session.
 4. Write, then **Save & Next**. **Undo** removes the last stroke, **Clear** everything,
    **Replay** shows the writing with the original timing (pen-up movement shown as an orange ring).
 
@@ -84,8 +88,8 @@ Go to a recorded prompt (or click **Edit** next to a sample in *Saved samples*) 
 
 The frame turns orange; **Save & Next** (or moving to another prompt) saves the correction,
 **Revert** (or `Esc`) restores the saved version. The corrected
-sample keeps its id, file name and prompt position; its file is overwritten and it gets an
-`editedAt` timestamp. Adding strokes to an old recording is not possible (they would have no
+sample keeps its id and prompt position, replaces the old version in the session file and gets
+an `editedAt` timestamp. Adding strokes to an old recording is not possible (they would have no
 valid timing) – clear and re-record instead.
 
 ### Loading a session
@@ -93,9 +97,10 @@ valid timing) – clear and re-record instead.
 - **Load from folder…** – pick the output folder; if it contains several sessions, choose one.
   All samples, the prompt list and the progress are restored and the folder becomes the output
   folder again, so recording simply continues.
-- **Load from file…** – load an `…_all.json` export (then choose an output folder to keep saving files).
+- **Load from file…** – load a session `.zip` (then choose an output folder to keep saving).
 
-Only samples listed in `…_session.json` are loaded, so deleted samples do not come back.
+Sessions saved by versions before 0.9 (`…_session.json` plus one JSON file per sample) can still
+be loaded from their folder; they are written as `.zip` on the next change (the old files stay).
 
 ### Keyboard shortcuts
 
@@ -118,19 +123,35 @@ All files go to the output folder (if one is chosen), otherwise they are downloa
 
 | File | Content |
 |---|---|
-| `<session>_<seq>.json` | one sample, written immediately on *Save & Next* |
-| `<session>_session.json` | session metadata, units, column meaning, progress, link to the prompt list (`promptsFile`), index of all samples (updated on every save) |
-| `<session>_prompts.txt` | the prompt list, one prompt per line (UTF‑8); updated when the list changes |
-| `<session>_all.json` / `_all.csv` | *Export JSON / CSV*: the whole session in one file (the JSON includes the prompt list) |
+| `<session>.zip` | **the session**: one ZIP-compressed `<session>.json` with all samples (rewritten after every change) |
+| `<session>_prompts.txt` | the prompt list, one prompt per line (UTF‑8), not compressed; linked as `promptsFile` |
+| `<session>.csv` | *Export CSV*: all samples as a long table |
 | `<sample>.png` | *Export PNG*: current writing (or last saved sample) with the current rendering |
 
-JSON is indented, with one pen sample per line. Things that are the same for the whole session
-(shorthand system, browser/screen, units, meaning of the columns) are only stored in the session
-file; each sample keeps what can vary between samples:
+The session name is the local start time, `S<yyyymmdd>-<hhmmss>`. All timestamps are local time
+with UTC offset (e.g. `2026-09-30T11:45:10.647+02:00`); the session also stores its `timeZone`.
+
+`<session>.json` (indented, one pen sample per line):
 
 ```jsonc
 {
-  "id": "S20260928-141500_0001",
+  "format": "shorthand-recorder", "version": 3, "savedAt": "…",
+  "session": { "id": "S20260930-114510", "created": "…", "timeZone": "Europe/Berlin",
+               "writerId": "W07", "system": "Gabelsberger", "notes": "", "nextSeq": 3 },
+  "environment": { "userAgent": "…", "screen": { … }, "displayWidthMm": 344.2 },
+  "progress": { "promptIndex": 2, "repeatCount": 0 },
+  "promptsFile": "S20260930-114510_prompts.txt",
+  "prompts": ["Haus", "und"],        // also inline, so the .zip alone is complete
+  "units": { … }, "columns": [ … ], "phases": { … },
+  "samples": [ … ]                   // see below
+}
+```
+
+Each sample keeps what can vary between samples:
+
+```jsonc
+{
+  "id": "S20260928-141500_0001",   // unique across sessions
   "seq": 1,
   "sessionId": "S20260928-141500",
   "writerId": "W01",
@@ -139,7 +160,7 @@ file; each sample keeps what can vary between samples:
   "promptIndex": 0,          // null without prompt list
   "repetition": 1,
   "editedAt": "…",           // only present if the sample was corrected
-  "recordedAt": "2026-09-28T14:15:03.120Z",
+  "recordedAt": "2026-09-28T14:15:03.120+02:00",
   "canvas": { "widthPx": 1900, "heightPx": 1250, "pxPerMm": 7.4375, "devicePixelRatio": 1 },
   "guides": { "baselinesMm": [24, 59, 94], "helperLevels": [2, 1, -1], "levelMm": 6 },
   "render": { "nib": "pointed", "widthMm": 0.8, … },   // what the writer saw while writing
