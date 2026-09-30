@@ -2,7 +2,7 @@
 (() => {
   const { PHASE, COLS, C } = Render;
   // Bump on every deployed change; stored in each sample.
-  const APP_VERSION = '0.3.1';
+  const APP_VERSION = '0.3.2';
   const $ = (id) => document.getElementById(id);
   const round = (v, d) => { const f = 10 ** d; return Math.round(v * f) / f; };
   const pad = (n) => String(n).padStart(4, '0');
@@ -736,14 +736,26 @@
 
     // Calibration: the ruler is drawn as 100 mm; if it measures m mm, the assumed
     // display width is off by the factor m / 100.
-    $('btn-calib').addEventListener('click', () => {
-      const measured = parseFloat($('calib-measured').value);
-      if (!(measured > 10)) { toast('Enter the measured length of the red ruler in mm'); return; }
-      settings.displayWidthMm = round(settings.displayWidthMm * measured / 100, 2);
+    const setDisplayWidth = (mm, msg) => {
+      settings.displayWidthMm = mm;
       settings.showRuler = true;
       $('calib-measured').value = '';
       saveSettings(); syncInputs(); drawGuides(); redraw();
-      toast(`Calibrated: display width ${settings.displayWidthMm} mm – the ruler should now measure 100 mm`, 4000);
+      toast(msg, 4000);
+    };
+    $('btn-calib').addEventListener('click', () => {
+      const measured = parseFloat($('calib-measured').value);
+      if (!(measured > 0)) { toast('Enter the measured length of the red ruler in mm'); return; }
+      const width = round(settings.displayWidthMm * measured / 100, 2);
+      // Plausible physical display widths; catches typos such as 900 instead of 90.
+      if (width < 50 || width > 2000) {
+        toast(`${measured} mm would mean a display ${width} mm wide – please check the value (in mm, e.g. 98.5).`, 6000);
+        return;
+      }
+      setDisplayWidth(width, `Calibrated: display width ${width} mm – the ruler should now measure 100 mm`);
+    });
+    $('btn-calib-reset').addEventListener('click', () => {
+      setDisplayWidth(DEFAULTS.displayWidthMm, `Reset to ${DEFAULTS.displayWidthMm} mm (Cintiq 16) – measure the ruler again`);
     });
 
     $('btn-reset-render').addEventListener('click', () => {

@@ -100,9 +100,10 @@
         <label class="check"><input type="checkbox" data-setting="showRuler"> Show 100 mm ruler</label>
         <p class="info">Measure the red ruler (bottom left of the writing field) with a physical ruler and enter its real length:</p>
         <div class="row">
-          <input id="calib-measured" type="number" min="10" max="400" step="0.5" placeholder="e.g. 98.5" aria-label="Measured length in mm">
+          <input id="calib-measured" type="number" min="1" max="1000" step="0.5" placeholder="e.g. 98.5" aria-label="Measured length in mm">
           <span class="info">mm</span>
           <button id="btn-calib" class="small">Apply</button>
+          <button id="btn-calib-reset" class="small" title="Back to the Cintiq 16 default">Reset</button>
         </div>
         <p class="info">Afterwards the ruler is exactly 100 mm long; measure again to check.</p>
         <div class="field"><label for="s-dispw">Display width (mm, computed)</label><input id="s-dispw" type="number" min="50" max="2000" step="0.1" data-setting="displayWidthMm"></div>
