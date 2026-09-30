@@ -2,7 +2,7 @@
 (() => {
   const { PHASE, COLS, C } = Render;
   // Bump on every deployed change; stored in each sample.
-  const APP_VERSION = '0.5.0';
+  const APP_VERSION = '0.6.0';
   const $ = (id) => document.getElementById(id);
   const round = (v, d) => { const f = 10 ** d; return Math.round(v * f) / f; };
   const pad = (n) => String(n).padStart(4, '0');
@@ -593,8 +593,18 @@
     renderSampleList();
   }
 
+  let sessionWriteTimer = null;
+  function scheduleSessionWrite() {
+    if (!state.dirHandle) return;
+    clearTimeout(sessionWriteTimer);
+    sessionWriteTimer = setTimeout(() => writeSessionFile().catch((err) => {
+      toast(`Writing to the output folder failed: ${err.message}`, 6000);
+    }), 1000);
+  }
+
   function setPromptList(text, resetIndex) {
     state.prompts = parsePrompts(text);
+    scheduleSessionWrite();
     if (resetIndex) { goTo(0, true); return; }
     state.promptIndex = Math.min(state.promptIndex, state.prompts.length);
     refreshUI();
@@ -648,7 +658,6 @@
       exportedAt: new Date().toISOString(),
       session,
       environment: env ?? environment(),
-      prompts: state.prompts,
       progress: { promptIndex: state.promptIndex, repeatCount: state.repeatCount },
       units: {
         t: 'ms since the first pen-down of the sample',
@@ -679,7 +688,16 @@
 
   function exportJson() {
     if (!state.samples.length) { toast('No saved samples yet'); return; }
-    saveOutput(`${state.session.id}_all.json`, jsonBlob({ ...sessionHeader(), samples: state.samples }));
+    // Self-contained: the prompt list is included instead of linked.
+    saveOutput(`${state.session.id}_all.json`, jsonBlob({ ...sessionHeader(), prompts: state.prompts, samples: state.samples }));
+  }
+
+  const promptsFileName = () => `${state.session.id}_prompts.txt`;
+  const promptsBlob = () => new Blob([state.prompts.join('\n') + '\n'], { type: 'text/plain;charset=utf-8' });
+
+  function exportPrompts() {
+    if (!state.prompts.length) { toast('The prompt list is empty'); return; }
+    saveOutput(promptsFileName(), promptsBlob());
   }
 
   function csvCell(v) {
@@ -733,9 +751,12 @@
     await w.close();
   }
 
+  // Session index in the output folder; the prompt list is written next to it as .txt.
   async function writeSessionFile() {
+    if (state.prompts.length) await writeFile(promptsFileName(), promptsBlob());
     const data = {
       ...sessionHeader(),
+      promptsFile: state.prompts.length ? promptsFileName() : null,
       samples: state.samples.map((s) => ({ id: s.id, prompt: s.prompt, file: `${s.id}.json` })),
     };
     await writeFile(`${state.session.id}_session.json`, jsonBlob(data));
@@ -821,6 +842,11 @@
       }
       const header = await readJson(dir, sessionFiles[pick]);
       const samples = [], missing = [];
+      if (header.promptsFile) {
+        try {
+          header.prompts = parsePrompts(await (await (await dir.getFileHandle(header.promptsFile)).getFile()).text());
+        } catch { missing.push(header.promptsFile); }
+      }
       for (const entry of header.samples || []) {
         try { samples.push(await readJson(dir, entry.file)); } catch { missing.push(entry.file); }
       }
@@ -898,18 +924,23 @@
   async function newSession() {
     const n = state.samples.length;
     if (!discardOk()) return;
-    if (n && !confirm(`Start a new session?\n\nThe ${n} saved samples of this session will be removed from the browser autosave. ` +
-      'Export them first, unless they are already in the output folder.')) return;
+    const lines = [];
+    if (n) lines.push(`The ${n} saved samples of this session will be removed from the browser autosave. ` +
+      'Export them first, unless they are already in the output folder.');
+    if (state.prompts.length) lines.push('The prompt list is cleared as well – use “Export .txt” first if you want to reuse it.');
+    if (lines.length && !confirm(`Start a new session?\n\n${lines.join('\n\n')}`)) return;
     editing = null;
     state.session = newSessionObj(state.session.system);
     state.samples = [];
+    state.prompts = [];
     state.promptIndex = 0;
     state.repeatCount = 0;
+    $('prompt-list').value = '';
+    $('prompt').value = '';
+    listEditMode = false;
     cur = newCurrent();
     if (storeOk) { try { await Store.clearSamples(); } catch (err) { autosaveFailed(err); } }
-    fillSessionInputs();
-    if (state.prompts.length) goTo(0, true);
-    else { $('prompt').value = ''; refreshUI(); redraw(); updateStatus(); persistState(); }
+    fillSessionInputs(); refreshUI(); redraw(); updateStatus(); persistState();
     toast(`New session ${state.session.id}`);
   }
 
@@ -1007,6 +1038,7 @@
     });
     $('prompt-list').addEventListener('input', (e) => setPromptList(e.target.value, false));
     $('btn-load').addEventListener('click', () => $('file-prompts').click());
+    $('btn-export-prompts').addEventListener('click', exportPrompts);
     $('file-prompts').addEventListener('change', (e) => {
       if (e.target.files[0]) loadPromptFile(e.target.files[0]);
       e.target.value = '';

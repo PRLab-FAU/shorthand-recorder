@@ -62,6 +62,9 @@ Recalibrate when the display resolution, OS scaling or browser zoom changes.
 a prompt in the list on the right jumps there. The current prompt is highlighted in the list,
 recorded prompts are marked ✓ (with *Repetitions per prompt* > 1: `✓ 1/3`).
 
+*Export .txt* saves the prompt list (into the output folder, if chosen). A new session starts
+with an empty prompt list – load or paste the list again (or use the exported .txt).
+
 A prompt that is already recorded shows its recording (green frame, counter says
 `recorded #n`); **Next ▶** then just moves on. A prompt with missing repetitions shows an
 empty field for the next repetition. **Edit list** switches the list to editable text.
@@ -113,8 +116,9 @@ All files go to the output folder (if one is chosen), otherwise they are downloa
 | File | Content |
 |---|---|
 | `<session>_<seq>.json` | one sample, written immediately on *Save & Next* |
-| `<session>_session.json` | session metadata, units, column meaning, prompt list and progress, index of all samples (updated on every save) |
-| `<session>_all.json` / `_all.csv` | *Export JSON / CSV*: the whole session in one file |
+| `<session>_session.json` | session metadata, units, column meaning, progress, link to the prompt list (`promptsFile`), index of all samples (updated on every save) |
+| `<session>_prompts.txt` | the prompt list, one prompt per line (UTF‑8); updated when the list changes |
+| `<session>_all.json` / `_all.csv` | *Export JSON / CSV*: the whole session in one file (the JSON includes the prompt list) |
 | `<sample>.png` | *Export PNG*: current writing (or last saved sample) with the current rendering |
 
 JSON is indented, with one pen sample per line. Things that are the same for the whole session
