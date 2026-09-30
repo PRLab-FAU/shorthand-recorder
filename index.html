@@ -10,9 +10,9 @@
   <header id="topbar">
     <div class="prompt-wrap">
       <div id="prompt-view" class="prompt-view" aria-live="polite"></div>
-      <input id="prompt" type="text" placeholder="Label of this sample…"
+      <input id="prompt" type="text" placeholder="Type the prompt…"
              autocomplete="off" spellcheck="false" aria-label="Prompt / label" hidden>
-      <button id="btn-label" class="icon" title="Edit the label (e.g. to correct a recorded sample)" aria-label="Edit label">✎</button>
+      <button id="btn-label" class="icon" title="Type a prompt: adds it to the list at the end, renames an unrecorded prompt, or corrects the label of a recording" aria-label="Edit prompt">✎</button>
       <button id="btn-prev" class="icon" title="Save and go to the previous prompt (← / B)" aria-label="Previous prompt">◀</button>
       <span id="counter" class="counter"></span>
       <button id="btn-fwd" class="icon" title="Save and go to the next prompt (→ / S)" aria-label="Next prompt">▶</button>
@@ -54,7 +54,7 @@
         <summary>Prompts</summary>
         <ol id="prompt-items" aria-label="Prompt list"></ol>
         <div class="field col">
-          <label id="prompt-list-label" for="prompt-list">One sample per line (or type directly in the top field)</label>
+          <label id="prompt-list-label" for="prompt-list">One prompt per line (or add prompts with ✎ in the top bar)</label>
           <textarea id="prompt-list" rows="7" spellcheck="false"></textarea>
         </div>
         <div class="row" id="merge-bar" hidden>

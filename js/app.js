@@ -2,7 +2,7 @@
 (() => {
   const { PHASE, COLS, C } = Render;
   // Bump on every deployed change; stored in each sample.
-  const APP_VERSION = '0.10.0';
+  const APP_VERSION = '0.10.1';
   const $ = (id) => document.getElementById(id);
   const round = (v, d) => { const f = 10 ** d; return Math.round(v * f) / f; };
   const pad = (n) => String(n).padStart(4, '0');
@@ -627,10 +627,35 @@
     inp.hidden = true;
     $('prompt-view').hidden = false;
     renderPromptView();
-    if (commit && inp.value !== labelBackup) {
-      if (editing) markDirty(); // label correction of a recorded sample
-      else persistState();
+    if (commit && inp.value !== labelBackup) applyTypedPrompt(inp.value.trim());
+  }
+
+  // Text typed via ✎: corrects the label of a recording on screen, otherwise it edits the
+  // prompt list – appended as a new prompt at the end (or without a list), or renaming the
+  // current prompt if it has no recordings yet.
+  function applyTypedPrompt(text) {
+    const n = state.prompts.length, i = state.promptIndex;
+    if (editing) { markDirty(); return; }
+    if (!text) { setPrompt(labelBackup); return; }
+    if (!n || i >= n) {
+      state.prompts.push(text);
+      state.promptIndex = state.prompts.length - 1;
+      state.repeatCount = 0;
+      toast(`Added prompt ${state.prompts.length}: ${text}`, 2500);
+    } else if (!samplesAt(i).length) {
+      state.prompts[i] = text;
+      toast(`Prompt ${i + 1} changed to: ${text}`, 2500);
+    } else {
+      // Some repetitions are already recorded for the list entry: only the next recording
+      // gets the typed label (saved as prompt, the list entry as listPrompt).
+      persistState();
+      return;
     }
+    $('prompt-list').value = state.prompts.join('\n');
+    setPrompt(text);
+    markChanged(1000);
+    refreshUI();
+    persistState();
   }
 
   // ---------------------------------------------------------------- prompts
@@ -1001,6 +1026,7 @@
   }
 
   // At the end of the prompt list: make sure the recordings end up in a file.
+  let remindDismissed = false;
   async function remindSave() {
     if (state.dirHandle) await syncFolder();
     if (!state.samples.length) return;
@@ -1009,9 +1035,14 @@
       return;
     }
     const options = window.showDirectoryPicker ? ['Choose output folder…', `Download ${sessionZipName()}`] : [`Download ${sessionZipName()}`];
+    if (remindDismissed) { toast('All prompts done ✓ – not saved in a file yet', 3000); return; }
     const i = await choose('All prompts done ✓', options,
       'The recordings are not saved in a file yet. Please save the session now:');
-    if (i < 0) { toast('Not saved yet – use “Choose output folder…” or “Export session” before closing!', 6000); return; }
+    if (i < 0) {
+      remindDismissed = true; // don't ask again in this session; the status bar keeps warning
+      toast('Not saved yet – use “Choose output folder…” or “Export session” before closing!', 6000);
+      return;
+    }
     if (options[i].startsWith('Choose')) await chooseFolder();
     else await exportSession();
   }
@@ -1124,6 +1155,7 @@
   }
 
   async function applyLoaded(header, samples, seqOnDisk) {
+    remindDismissed = false;
     samples.sort((a, b) => a.seq - b.seq);
     const maxSeq = Math.max(0, ...samples.map((x) => x.seq), ...seqOnDisk);
     editing = null;
@@ -1198,6 +1230,7 @@
     listEditMode = false;
     cur = newCurrent();
     state.diskDirty = false;
+    remindDismissed = false;
     if (storeOk) { try { await Store.clearSamples(); } catch (err) { autosaveFailed(err); } }
     fillSessionInputs(); refreshUI(); redraw(); updateStatus(); persistState();
     toast(`New session ${state.session.id} – please enter the writer ID`, 3000);

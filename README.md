@@ -50,14 +50,17 @@ Recalibrate when the display resolution, OS scaling or browser zoom changes.
    missing, the app asks for it at the first pen stroke – nothing is recorded without it.
 2. *Prompts*: type one prompt per line or load a `.txt` file (UTF‑8, one sample per row).
    The top bar shows the current prompt (read-only; long prompts get a smaller font).
-   Without a list, press **✎** in the top bar and type the prompt.
+   **✎** in the top bar edits the prompt list: without a list or at the end of the list the
+   typed text is added as a new prompt; on a prompt without recordings it renames that prompt;
+   on a recorded prompt it corrects the label of that recording (the list stays unchanged).
    *Repetitions per prompt* lets each prompt be written several times.
 3. *Output*: choose an output folder – the session file (`<session>.zip`) is rewritten there
    after every change. Additionally the session is autosaved in the browser (IndexedDB) and
    restored after a reload. *Export session / CSV / PNG* also write into that folder (without a
    folder they are downloaded). As long as recordings are not in a file, the status bar shows
    **⚠ NOT SAVED TO A FILE**, the browser warns when the page is closed, and at the end of the
-   prompt list a dialog asks to choose a folder or download the session.
+   prompt list a dialog asks to choose a folder or download the session (if dismissed, it is not
+   shown again in this session).
 4. Write, then **Save & Next**. **Undo** removes the last stroke, **Clear** everything,
    **Replay** shows the writing with the original timing (pen-up movement shown as an orange ring).
 
