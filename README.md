@@ -48,6 +48,8 @@ Recalibrate when the display resolution, OS scaling or browser zoom changes.
 
 1. *Session*: enter a writer ID (the shorthand system is preset to Gabelsberger). If it is
    missing, the app asks for it at the first pen stroke – nothing is recorded without it.
+   A new session takes over the last used writer ID (also after a restart of the browser);
+   change it when someone else writes.
 2. *Prompts*: type one prompt per line or load a `.txt` file (UTF‑8, one sample per row).
    The top bar shows the current prompt (read-only; long prompts get a smaller font).
    **✎** in the top bar edits the prompt list: without a list or at the end of the list the

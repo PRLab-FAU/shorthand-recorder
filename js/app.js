@@ -2,7 +2,7 @@
 (() => {
   const { PHASE, COLS, C } = Render;
   // Bump on every deployed change; stored in each sample.
-  const APP_VERSION = '0.10.1';
+  const APP_VERSION = '0.10.2';
   const $ = (id) => document.getElementById(id);
   const round = (v, d) => { const f = 10 ** d; return Math.round(v * f) / f; };
   const pad = (n) => String(n).padStart(4, '0');
@@ -173,12 +173,20 @@
       `${p2(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, '0')}${off >= 0 ? '+' : '-'}${p2(off / 60)}:${p2(off % 60)}`;
   }
 
-  function newSessionObj(system) {
+  // Last used writer ID, kept in the browser so a new session can take it over.
+  function lastWriterId() {
+    try { return localStorage.getItem('sr.lastWriterId') || ''; } catch { return ''; }
+  }
+  function rememberWriterId(id) {
+    try { if (id.trim()) localStorage.setItem('sr.lastWriterId', id.trim()); } catch { /* ignore */ }
+  }
+
+  function newSessionObj(system, writerId = '') {
     const d = new Date();
     const id = `S${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}`;
     return {
       id, created: localIso(d), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-      writerId: '', system: system || 'Gabelsberger', notes: '', nextSeq: 1,
+      writerId, system: system || 'Gabelsberger', notes: '', nextSeq: 1,
     };
   }
 
@@ -1186,7 +1194,7 @@
   function askWriterId() {
     const dlg = $('writer-dialog');
     if (dlg.open) return;
-    $('writer-dialog-input').value = '';
+    $('writer-dialog-input').value = lastWriterId();
     dlg.showModal();
     $('writer-dialog-input').focus();
   }
@@ -1195,6 +1203,7 @@
     const v = $('writer-dialog-input').value.trim();
     if (!v) { $('writer-dialog-input').focus(); return; }
     state.session.writerId = v;
+    rememberWriterId(v);
     $('writer-dialog').close();
     fillSessionInputs(); updateStatus(); persistState();
     toast(`Writer ID ${v} – you can start writing`, 2500);
@@ -1220,7 +1229,7 @@
     if (state.prompts.length) lines.push('The prompt list is cleared as well – use “Export .txt” first if you want to reuse it.');
     if (lines.length && !confirm(`Start a new session?\n\n${lines.join('\n\n')}`)) return;
     editing = null;
-    state.session = newSessionObj(state.session.system);
+    state.session = newSessionObj(state.session.system, state.session.writerId.trim() || lastWriterId());
     state.samples = [];
     state.prompts = [];
     state.promptIndex = 0;
@@ -1233,7 +1242,9 @@
     remindDismissed = false;
     if (storeOk) { try { await Store.clearSamples(); } catch (err) { autosaveFailed(err); } }
     fillSessionInputs(); refreshUI(); redraw(); updateStatus(); persistState();
-    toast(`New session ${state.session.id} – please enter the writer ID`, 3000);
+    toast(state.session.writerId
+      ? `New session ${state.session.id} – writer ID ${state.session.writerId} taken over; change it if someone else writes`
+      : `New session ${state.session.id} – please enter the writer ID`, 5000);
   }
 
   async function deleteSample(s) {
@@ -1349,6 +1360,7 @@
 
     const sessionField = (id, key) => $(id).addEventListener('input', (e) => {
       state.session[key] = e.target.value;
+      if (key === 'writerId') rememberWriterId(e.target.value);
       $('writer').classList.toggle('missing', !state.session.writerId.trim());
       updateStatus();
       persistState();
@@ -1447,7 +1459,7 @@
       state.diskDirty = !!restored.diskDirty;
       if (state.samples.length) toast(`Restored session ${state.session.id} with ${state.samples.length} samples`, 3000);
     } else {
-      state.session = newSessionObj();
+      state.session = newSessionObj(undefined, lastWriterId());
       state.samples = [];
       persistState();
     }
