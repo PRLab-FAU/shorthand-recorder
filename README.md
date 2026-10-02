@@ -50,6 +50,9 @@ Recalibrate when the display resolution, OS scaling or browser zoom changes.
    missing, the app asks for it at the first pen stroke – nothing is recorded without it.
    A new session takes over the last used writer ID (also after a restart of the browser);
    change it when someone else writes.
+   **Tags** (below the notes) describe the session, e.g. `left-handed`, `glasses`: type a tag and
+   press `Enter` to add or create it; × removes it. All tags used so far are kept in the browser
+   and offered as suggestions (dashed) in later sessions – click to add, × to remove a suggestion.
 2. *Prompts*: type one prompt per line or load a `.txt` file (UTF‑8, one sample per row).
    The top bar shows the current prompt (read-only; long prompts get a smaller font).
    **✎** in the top bar edits the prompt list: without a list or at the end of the list the
@@ -151,7 +154,8 @@ with UTC offset (e.g. `2026-09-30T11:45:10.647+02:00`); the session also stores 
 {
   "format": "shorthand-recorder", "version": 3, "savedAt": "…",
   "session": { "id": "S20260930-114510", "created": "…", "timeZone": "Europe/Berlin",
-               "writerId": "W07", "system": "Gabelsberger", "notes": "", "nextSeq": 3 },
+               "writerId": "W07", "system": "Gabelsberger", "notes": "",
+               "tags": ["left-handed", "glasses"], "nextSeq": 3 },
   "environment": { "userAgent": "…", "screen": { … }, "displayWidthMm": 344.2 },
   "progress": { "promptIndex": 2, "repeatCount": 0 },
   "promptsFile": "S20260930-114510_prompts.txt",

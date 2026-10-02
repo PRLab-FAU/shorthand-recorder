@@ -2,7 +2,7 @@
 (() => {
   const { PHASE, COLS, C } = Render;
   // Bump on every deployed change; stored in each sample.
-  const APP_VERSION = '0.10.2';
+  const APP_VERSION = '0.11.0';
   const $ = (id) => document.getElementById(id);
   const round = (v, d) => { const f = 10 ** d; return Math.round(v * f) / f; };
   const pad = (n) => String(n).padStart(4, '0');
@@ -186,7 +186,7 @@
     const id = `S${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}`;
     return {
       id, created: localIso(d), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-      writerId, system: system || 'Gabelsberger', notes: '', nextSeq: 1,
+      writerId, system: system || 'Gabelsberger', notes: '', tags: [], nextSeq: 1,
     };
   }
 
@@ -1164,6 +1164,7 @@
 
   async function applyLoaded(header, samples, seqOnDisk) {
     remindDismissed = false;
+    addToLibrary((header.session.tags || []).map(normTag).filter(Boolean));
     samples.sort((a, b) => a.seq - b.seq);
     const maxSeq = Math.max(0, ...samples.map((x) => x.seq), ...seqOnDisk);
     editing = null;
@@ -1216,6 +1217,81 @@
     $('system').value = state.session.system;
     $('notes').value = state.session.notes;
     $('session-id').textContent = state.session.id;
+    renderTags();
+  }
+
+  // ---------------------------------------------------------------- tags
+  // Tags describe the session (next to the notes). All tags ever used are kept in the
+  // browser as a library and offered as suggestions in later sessions.
+  const normTag = (t) => t.replace(/\s+/g, ' ').trim().slice(0, 40);
+  const sameTag = (a, b) => a.toLowerCase() === b.toLowerCase();
+
+  function tagLibrary() {
+    try { return JSON.parse(localStorage.getItem('sr.tags') || '[]'); } catch { return []; }
+  }
+  function saveTagLibrary(list) {
+    try { localStorage.setItem('sr.tags', JSON.stringify(list)); } catch { /* ignore */ }
+  }
+  function addToLibrary(tags) {
+    const lib = tagLibrary();
+    for (const t of tags) if (!lib.some((x) => sameTag(x, t))) lib.push(t);
+    lib.sort((a, b) => a.localeCompare(b));
+    saveTagLibrary(lib);
+  }
+
+  const sessionTags = () => (state.session.tags ||= []);
+
+  function sessionMetaChanged() {
+    updateStatus();
+    persistState();
+    if (state.samples.length) markChanged(1000); // metadata is part of the session file
+  }
+
+  function addTag(raw) {
+    const t = normTag(raw);
+    if (!t) return;
+    if (!sessionTags().some((x) => sameTag(x, t))) { sessionTags().push(t); sessionMetaChanged(); }
+    addToLibrary([t]);
+    $('tag-input').value = '';
+    renderTags();
+  }
+
+  function removeTag(t) {
+    state.session.tags = sessionTags().filter((x) => x !== t);
+    sessionMetaChanged();
+    renderTags();
+  }
+
+  function forgetTag(t) {
+    saveTagLibrary(tagLibrary().filter((x) => x !== t));
+    renderTags();
+  }
+
+  function chip(text, onClick, onRemove, removeTitle) {
+    const c = document.createElement('span');
+    c.className = 'chip';
+    const label = document.createElement(onClick ? 'button' : 'span');
+    label.className = 'chip-label';
+    label.textContent = text;
+    if (onClick) { label.title = 'Add this tag'; label.addEventListener('click', onClick); }
+    const x = document.createElement('button');
+    x.className = 'chip-x';
+    x.textContent = '×';
+    x.title = removeTitle;
+    x.setAttribute('aria-label', `${removeTitle}: ${text}`);
+    x.addEventListener('click', onRemove);
+    c.append(label, x);
+    return c;
+  }
+
+  function renderTags() {
+    const current = sessionTags();
+    $('tags-current').replaceChildren(...current.map((t) => chip(t, null, () => removeTag(t), 'Remove from this session')));
+    $('tags-current').hidden = !current.length;
+    const q = $('tag-input').value.trim().toLowerCase();
+    const available = tagLibrary().filter((t) => !current.some((x) => sameTag(x, t)) && (!q || t.toLowerCase().includes(q)));
+    $('tags-available').replaceChildren(...available.map((t) => chip(t, () => addTag(t), () => forgetTag(t), 'Remove from the suggestions')));
+    $('tags-available').hidden = !available.length;
   }
 
   async function newSession() {
@@ -1369,6 +1445,10 @@
     sessionField('writer', 'writerId');
     sessionField('system', 'system');
     sessionField('notes', 'notes');
+    $('tag-input').addEventListener('input', renderTags);
+    $('tag-input').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); addTag(e.target.value); }
+    });
     $('btn-new-session').addEventListener('click', newSession);
 
     // Calibration: the ruler is drawn as 100 mm; if it measures m mm, the assumed

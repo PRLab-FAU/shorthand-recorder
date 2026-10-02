@@ -41,6 +41,13 @@
         <div class="field"><label for="writer">Writer ID</label><input id="writer" type="text" placeholder="e.g. W01"></div>
         <div class="field"><label for="system">Shorthand system</label><input id="system" type="text"></div>
         <div class="field col"><label for="notes">Notes</label><textarea id="notes" rows="2" placeholder="Pen, conditions, …"></textarea></div>
+        <div class="field col">
+          <label for="tag-input">Tags</label>
+          <div id="tags-current" class="chips" hidden></div>
+          <input id="tag-input" type="text" maxlength="40" autocomplete="off" spellcheck="false"
+                 placeholder="Add a tag, or type a new one + Enter">
+          <div id="tags-available" class="chips available" hidden></div>
+        </div>
         <p class="info">Session <code id="session-id"></code></p>
         <div class="row">
           <button id="btn-new-session" class="small">New session…</button>
