@@ -66,8 +66,12 @@ Recalibrate when the display resolution, OS scaling or browser zoom changes.
    **⚠ NOT SAVED TO A FILE**, the browser warns when the page is closed, and at the end of the
    prompt list a dialog asks to choose a folder or download the session (if dismissed, it is not
    shown again in this session).
-4. Write, then **Save & Next**. **Undo** removes the last stroke, **Clear** everything,
-   **Replay** shows the writing with the original timing (pen-up movement shown as an orange ring).
+4. Write, then **Save & Next**. **Undo** removes the last visible stroke from the data,
+   **Undo & keep** hides it but keeps it in the data, marked as undone (see *Data format*),
+   **Clear** removes everything, **Replay** shows the writing with the original timing
+   (pen-up movement shown as an orange ring; strokes undone with *Undo & keep* appear and
+   disappear again at the time of the undo). *Undo & keep* only works while writing, not on a
+   saved recording (the time of the undo would be meaningless there).
 
 ### Moving through the prompts
 
@@ -125,6 +129,7 @@ be loaded from their folder; they are written as `.zip` on the next change (the 
 |---|---|
 | `Enter` / `N` | Save & next |
 | `Z` / `Ctrl+Z` | Undo last stroke |
+| `K` | Undo & keep |
 | `C` / `Delete` | Clear |
 | `R` | Replay |
 | `→` / `S`, `←` / `B` | Save, then next / previous prompt |
@@ -182,7 +187,8 @@ Each sample keeps what can vary between samples:
   "canvas": { "widthPx": 1900, "heightPx": 1250, "pxPerMm": 7.4375, "devicePixelRatio": 1 },
   "guides": { "baselinesMm": [24, 59, 94], "helperLevels": [2, 1, -1], "levelMm": 6 },
   "render": { "nib": "pointed", "widthMm": 0.8, … },   // what the writer saw while writing
-  "stats": { "nPoints": 812, "nStrokes": 4, "nHover": 95, "durationMs": 3120, "medianDtMs": 5, "rateHz": 200 },
+  "stats": { "nPoints": 812, "nStrokes": 4, "nUndone": 1, "nHover": 95, "durationMs": 3120, "medianDtMs": 5, "rateHz": 200 },
+  "undone": [ { "stroke": 2, "at": 1834.2 } ],   // only present if "Undo & keep" was used
   "columns": ["t","x","y","pressure","tiltX","tiltY","twist","buttons","phase","stroke"],
   "points": [
     [0,412.5,170.25,0.3121,12,-8,0,1,0,0],
@@ -206,9 +212,18 @@ Guide lines are given in mm from the top of the writing field: a helper line of 
 | `stroke` | stroke index (0, 1, …); −1 for hover points |
 
 Points are chronological. Hover is recorded between strokes (after the first pen-down).
-`stats` is derived from `points` and only there for convenience.
+
+**Undone strokes:** strokes removed with *Undo & keep* stay in `points` with their stroke index,
+but are **not part of the written sample**. They are listed in the sample's `undone` array:
+`stroke` = stroke index, `at` = time of the undo in ms on the same time base as `t`. To get the
+final writing, drop all points whose `stroke` is listed in `undone`. Strokes removed with plain
+*Undo* are not stored at all.
+
+`stats` is derived from `points` and only there for convenience; `nStrokes` counts the visible
+strokes, `nUndone` the undone (kept) ones.
 The CSV export is a long table (one row per pen sample) with `sample_id`, `writer_id`,
-`prompt` and the same values plus `x_mm`, `y_mm`.
+`prompt` and the same values plus `x_mm`, `y_mm` and `undone` (1 = point belongs to an undone
+stroke).
 
 Check `stats.rateHz` (also shown in the status bar): it should be close to the tablet's report
 rate. A much lower value means samples are lost somewhere.

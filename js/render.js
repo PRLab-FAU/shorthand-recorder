@@ -77,32 +77,42 @@ const Render = (() => {
     });
   }
 
+  // Strokes removed with "Undo & keep" ([{ stroke, at }]) that are hidden at time maxT:
+  // all of them for the final picture, during a replay only those undone by then.
+  function hiddenAt(undone, maxT) {
+    return new Set((undone || []).filter((u) => maxT === Infinity || u.at == null || u.at <= maxT).map((u) => u.stroke));
+  }
+
   // Groups the pen-down points (down/move) by stroke, up to time maxT.
-  function strokes(points, s, maxT = Infinity) {
+  function strokes(points, s, maxT = Infinity, undone = []) {
+    const hidden = hiddenAt(undone, maxT);
     const out = [];
     let cur = null, last = null;
     for (const q of points) {
       if (q[C.t] > maxT) break; // points are chronological
       const ph = q[C.phase];
       if (ph !== PHASE.DOWN && ph !== PHASE.MOVE) continue;
+      if (hidden.has(q[C.stroke])) continue;
       if (q[C.stroke] !== last) { cur = []; out.push(cur); last = q[C.stroke]; }
       cur.push({ x: q[C.x], y: q[C.y], p: q[C.pressure] });
     }
     return s.smoothing > 0 ? out.map((st) => smooth(st, s.smoothing)) : out;
   }
 
-  function drawAll(ctx, points, s, k, maxT) {
+  function drawAll(ctx, points, s, k, maxT = Infinity, undone = []) {
     setup(ctx, s);
-    for (const st of strokes(points, s, maxT)) {
+    for (const st of strokes(points, s, maxT, undone)) {
       if (st.length === 1) dot(ctx, st[0], s, k);
       for (let i = 1; i < st.length; i++) segment(ctx, st[i - 1], st[i], s, k);
     }
   }
 
-  function bbox(points) {
+  function bbox(points, undone = []) {
+    const hidden = hiddenAt(undone, Infinity);
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const q of points) {
       if (q[C.phase] !== PHASE.DOWN && q[C.phase] !== PHASE.MOVE) continue;
+      if (hidden.has(q[C.stroke])) continue;
       x0 = Math.min(x0, q[C.x]); y0 = Math.min(y0, q[C.y]);
       x1 = Math.max(x1, q[C.x]); y1 = Math.max(y1, q[C.y]);
     }

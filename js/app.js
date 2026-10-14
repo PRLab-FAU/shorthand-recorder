@@ -2,7 +2,7 @@
 (() => {
   const { PHASE, COLS, C } = Render;
   // Bump on every deployed change; stored in each sample.
-  const APP_VERSION = '0.11.0';
+  const APP_VERSION = '0.12.0';
   const $ = (id) => document.getElementById(id);
   const round = (v, d) => { const f = 10 ** d; return Math.round(v * f) / f; };
   const pad = (n) => String(n).padStart(4, '0');
@@ -126,7 +126,7 @@
 
   function redraw() {
     ictx.clearRect(0, 0, stageW, stageH);
-    Render.drawAll(ictx, cur.points, settings, pxPerMm());
+    Render.drawAll(ictx, cur.points, settings, pxPerMm(), Infinity, cur.undone);
   }
 
   function resize() {
@@ -156,7 +156,17 @@
   };
   let storeOk = true;
 
-  const newCurrent = () => ({ points: [], strokes: 0, t0: null, startEpoch: null });
+  // undone: strokes removed with "Undo & keep" – [{ stroke, at }], see undoKeep()
+  const newCurrent = () => ({ points: [], strokes: 0, t0: null, startEpoch: null, undone: [] });
+
+  // Strokes that are part of the visible writing (not removed with "Undo & keep").
+  function visibleStrokes(c = cur) {
+    const hidden = new Set(c.undone.map((u) => u.stroke));
+    const ids = [];
+    for (let i = 0; i < c.strokes; i++) if (!hidden.has(i)) ids.push(i);
+    return ids;
+  }
+  const hasWriting = () => visibleStrokes().length > 0;
   let cur = newCurrent();
   let active = null;       // pen currently down: { id, stroke, last }
   let replayId = null;     // requestAnimationFrame id while replaying
@@ -299,7 +309,7 @@
   stage.addEventListener('contextmenu', (e) => e.preventDefault());
 
   // ---------------------------------------------------------------- sample actions
-  function stats(points) {
+  function stats(points, undone = []) {
     const dts = [], strokeIds = new Set();
     let nHover = 0;
     for (let i = 0; i < points.length; i++) {
@@ -315,7 +325,8 @@
     const med = dts.length ? dts[dts.length >> 1] : null;
     return {
       nPoints: points.length,
-      nStrokes: strokeIds.size,
+      nStrokes: [...strokeIds].filter((id) => !undone.some((u) => u.stroke === id)).length, // visible
+      nUndone: undone.length,
       nHover,
       durationMs: points.length ? points[points.length - 1][C.t] : 0,
       medianDtMs: med === null ? null : round(med, 3),
@@ -359,7 +370,9 @@
       canvas: { widthPx: stageW, heightPx: stageH, pxPerMm: round(pxPerMm(), 5), devicePixelRatio: dpr },
       guides: geometry(),
       render: Object.fromEntries(RENDER_KEYS.map((k) => [k, settings[k]])),
-      stats: stats(cur.points),
+      stats: stats(cur.points, cur.undone),
+      // strokes removed with "Undo & keep": still in points, but not part of the writing
+      ...(cur.undone.length ? { undone: cur.undone } : {}),
       columns: COLS,
       points: cur.points,
     };
@@ -373,15 +386,41 @@
     updateStatus();
   }
 
+  // Removes the last visible stroke from the data.
   function undo() {
-    if (active || cur.strokes === 0) return;
-    const last = cur.strokes - 1;
-    // Points are chronological: cut everything from the first point of the last
-    // stroke on (that stroke plus the hover after it).
-    cur.points.length = cur.points.findIndex((q) => q[C.stroke] === last);
-    cur.strokes = last;
+    if (active) return;
+    const vis = visibleStrokes();
+    if (!vis.length) return;
+    const last = vis[vis.length - 1];
+    if (last === cur.strokes - 1) {
+      // Points are chronological: cut everything from the first point of the last
+      // stroke on (that stroke plus the hover after it).
+      cur.points.length = cur.points.findIndex((q) => q[C.stroke] === last);
+    } else {
+      // Strokes kept with "Undo & keep" follow it: remove only this stroke, renumber the later ones.
+      cur.points = cur.points.filter((q) => q[C.stroke] !== last);
+      for (const q of cur.points) if (q[C.stroke] > last) q[C.stroke]--;
+      cur.undone = cur.undone.map((u) => (u.stroke > last ? { ...u, stroke: u.stroke - 1 } : u));
+    }
+    cur.strokes--;
     if (cur.strokes === 0) cur = newCurrent();
     if (editing) { if (cur.strokes === 0) editing.reRecord = true; markDirty(); }
+    redraw();
+    updateStatus();
+  }
+
+  // Hides the last visible stroke but keeps it in the data, marked in `undone` with the time
+  // of the undo (ms, same time base as t). Only while writing, so that time is meaningful.
+  function undoKeep() {
+    if (active) return;
+    if (cur.t0 === null) {
+      hint('“Undo & keep” only works while writing – use Undo for a saved recording.');
+      return;
+    }
+    const vis = visibleStrokes();
+    if (!vis.length) return;
+    cur.undone.push({ stroke: vis[vis.length - 1], at: round(performance.now() - cur.t0, 3) });
+    if (editing) markDirty();
     redraw();
     updateStatus();
   }
@@ -394,7 +433,7 @@
       else endEdit();
       return;
     }
-    if (cur.strokes === 0) { toast(state.prompts.length ? 'Nothing written yet – use ▶ to move on.' : 'Nothing written yet.'); return; }
+    if (!hasWriting()) { toast(state.prompts.length ? 'Nothing written yet – use ▶ to move on.' : 'Nothing written yet.'); return; }
     const stored = saveNew();
     advance();
     await stored;
@@ -422,13 +461,14 @@
     closeLabelEditor(true);
     if (editing) {
       if (!editing.dirty) return true;
-      if (cur.strokes === 0) {
+      if (!hasWriting()) {
         toast(`Nothing written – #${editing.sample.seq} keeps its previous recording`, 3000);
         return true;
       }
       return saveEdit();
     }
-    if (cur.strokes > 0) await saveNew();
+    if (hasWriting()) await saveNew();
+    else if (cur.strokes > 0) toast('Only undone strokes – not saved', 2500);
     return true;
   }
 
@@ -502,7 +542,10 @@
     const savedPrompt = editing ? editing.savedPrompt : $('prompt').value;
     editing = { sample, nav, savedPrompt, reRecord: false, dirty: false };
     const points = sample.points.map((q) => q.slice());
-    cur = { points, strokes: points.reduce((m, q) => Math.max(m, q[C.stroke] + 1), 0), t0: null, startEpoch: null };
+    cur = {
+      points, strokes: points.reduce((m, q) => Math.max(m, q[C.stroke] + 1), 0), t0: null, startEpoch: null,
+      undone: (sample.undone || []).map((u) => ({ ...u })),
+    };
     setPrompt(sample.prompt);
   }
 
@@ -538,7 +581,7 @@
 
   async function saveEdit() {
     const old = editing.sample;
-    if (cur.strokes === 0) { toast('Nothing written – write the sample again, or delete it with ✕ in the list.', 4000); return false; }
+    if (!hasWriting()) { toast('Nothing written – write the sample again, or delete it with ✕ in the list.', 4000); return false; }
     stopReplay();
     let updated;
     if (editing.reRecord) {
@@ -547,8 +590,10 @@
       // Label changes and removed strokes; the remaining data is kept as recorded.
       const prompt = $('prompt').value.trim();
       const listPrompt = listEntryOf(old);
-      updated = { ...old, prompt, points: cur.points, stats: stats(cur.points), editedAt: localIso() };
+      updated = { ...old, prompt, points: cur.points, stats: stats(cur.points, cur.undone), editedAt: localIso() };
       delete updated.listPrompt;
+      delete updated.undone;
+      if (cur.undone.length) updated.undone = cur.undone;
       if (listPrompt !== null && listPrompt !== prompt) updated.listPrompt = listPrompt;
     }
     state.samples = state.samples.map((s) => (s === old ? updated : s));
@@ -562,7 +607,7 @@
   // ---------------------------------------------------------------- replay
   function startReplay() {
     if (active) return;
-    const src = cur.strokes ? { points: cur.points } : state.samples[state.samples.length - 1];
+    const src = cur.strokes ? { points: cur.points, undone: cur.undone } : state.samples[state.samples.length - 1];
     if (!src) { toast('Nothing to replay'); return; }
     if (!cur.strokes) toast(`Replaying saved sample #${src.seq}`);
     stopReplay();
@@ -572,7 +617,7 @@
     const frame = (now) => {
       const t = (now - start) * speed;
       ictx.clearRect(0, 0, stageW, stageH);
-      Render.drawAll(ictx, pts, settings, k, t);
+      Render.drawAll(ictx, pts, settings, k, t, src.undone);
       if (t < T) {
         // Current pen position; orange while the pen is in the air.
         let i = 0;
@@ -879,6 +924,8 @@
         x_y: 'CSS px from the top-left corner of the writing field, y downwards; mm = px / canvas.pxPerMm',
         pressure: '0..1',
         tilt_twist: 'degrees',
+        undone: 'per sample: strokes removed with "Undo & keep" – their points are still in points, but they are ' +
+          'not part of the visible writing; at = time of the undo in ms on the t time base',
         guides: 'mm from the top of the writing field; helper line of level l lies l * levelMm above the baseline',
         timestamps: 'local time with UTC offset',
       },
@@ -976,13 +1023,15 @@
 
   function exportCsv() {
     if (!state.samples.length) { toast('No saved samples yet'); return; }
-    const out = ['sample_id,writer_id,prompt,t_ms,x_px,y_px,x_mm,y_mm,pressure,tilt_x,tilt_y,twist,buttons,phase,stroke'];
+    const out = ['sample_id,writer_id,prompt,t_ms,x_px,y_px,x_mm,y_mm,pressure,tilt_x,tilt_y,twist,buttons,phase,stroke,undone'];
     for (const s of state.samples) {
       const k = s.canvas.pxPerMm;
       const pre = [s.id, s.writerId, s.prompt].map(csvCell).join(',');
+      const hidden = new Set((s.undone || []).map((u) => u.stroke));
       for (const q of s.points) {
         out.push(`${pre},${[q[C.t], q[C.x], q[C.y], round(q[C.x] / k, 4), round(q[C.y] / k, 4),
-          q[C.pressure], q[C.tiltX], q[C.tiltY], q[C.twist], q[C.buttons], q[C.phase], q[C.stroke]].join(',')}`);
+          q[C.pressure], q[C.tiltX], q[C.tiltY], q[C.twist], q[C.buttons], q[C.phase], q[C.stroke],
+          hidden.has(q[C.stroke]) ? 1 : 0].join(',')}`);
       }
     }
     saveOutput(`${state.session.id}.csv`, new Blob([out.join('\n') + '\n'], { type: 'text/csv' }));
@@ -990,13 +1039,15 @@
 
   async function exportPng() {
     const src = cur.strokes
-      ? { points: cur.points, id: editing ? editing.sample.id : `${state.session.id}_current` }
+      ? { points: cur.points, undone: cur.undone, id: editing ? editing.sample.id : `${state.session.id}_current` }
       : state.samples[state.samples.length - 1];
     if (!src) { toast('Nothing to export'); return; }
     const k = pxPerMm(), sc = settings.pngScale;
     let x0 = 0, y0 = 0, w = stageW, h = stageH;
+    const b = Render.bbox(src.points, src.undone);
+    if (!b) { toast('Nothing visible to export'); return; }
     if (settings.pngCrop) {
-      const b = Render.bbox(src.points), m = (3 + settings.widthMm) * k;
+      const m = (3 + settings.widthMm) * k;
       x0 = Math.max(0, b.x0 - m); y0 = Math.max(0, b.y0 - m);
       w = Math.min(stageW, b.x1 + m) - x0; h = Math.min(stageH, b.y1 + m) - y0;
     }
@@ -1008,7 +1059,7 @@
     ctx.fillRect(0, 0, c.width, c.height);
     ctx.setTransform(sc, 0, 0, sc, -x0 * sc, -y0 * sc);
     if (settings.pngGuides) paintGuides(ctx, geometry(), stageW, k);
-    Render.drawAll(ctx, src.points, settings, k);
+    Render.drawAll(ctx, src.points, settings, k, Infinity, src.undone);
     const blob = await new Promise((resolve) => c.toBlob(resolve, 'image/png'));
     await saveOutput(`${src.id}.png`, blob);
   }
@@ -1345,7 +1396,7 @@
       name.title = s.prompt;
       const meta = document.createElement('small');
       meta.textContent = `${s.stats.nStrokes} strokes · ${s.stats.nPoints} pts · ${(s.stats.durationMs / 1000).toFixed(1)} s`
-        + (s.editedAt ? ' · edited' : '');
+        + (s.undone?.length ? ` · ${s.undone.length} undone` : '') + (s.editedAt ? ' · edited' : '');
       const edit = document.createElement('button');
       edit.className = 'mini';
       edit.textContent = 'Edit';
@@ -1367,9 +1418,9 @@
   }
 
   function updateStatus() {
-    const st = stats(cur.points);
+    const st = stats(cur.points, cur.undone);
     const parts = [`Session ${state.session.id}`, `writer ${state.session.writerId || '—'}`, `${state.samples.length} saved`];
-    if (cur.strokes) parts.push(`current: ${st.nStrokes} strokes, ${st.nPoints} points`);
+    if (cur.strokes) parts.push(`current: ${st.nStrokes} strokes${st.nUndone ? ` (+${st.nUndone} undone, kept)` : ''}, ${st.nPoints} points`);
     const rate = st.rateHz ?? state.samples[state.samples.length - 1]?.stats.rateHz;
     if (rate) parts.push(`pen rate ≈ ${rate} Hz`);
     parts.push(storeOk ? 'autosave on' : 'AUTOSAVE OFF');
@@ -1393,6 +1444,7 @@
     $('btn-next').addEventListener('click', saveAndNext);
     $('btn-clear').addEventListener('click', clearCurrent);
     $('btn-undo').addEventListener('click', undo);
+    $('btn-undo-keep').addEventListener('click', undoKeep);
     $('btn-replay').addEventListener('click', startReplay);
     $('btn-prev').addEventListener('click', () => navigate(state.promptIndex - 1));
     $('btn-fwd').addEventListener('click', () => navigate(state.promptIndex + 1));
@@ -1499,7 +1551,7 @@
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.altKey || e.metaKey) return;
       const key = e.key.toLowerCase();
       const actions = {
-        enter: saveAndNext, n: saveAndNext, c: clearCurrent, delete: clearCurrent, z: undo,
+        enter: saveAndNext, n: saveAndNext, c: clearCurrent, delete: clearCurrent, z: undo, k: undoKeep,
         r: startReplay, h: () => document.body.classList.toggle('panel-hidden'),
         b: () => navigate(state.promptIndex - 1), arrowleft: () => navigate(state.promptIndex - 1),
         s: () => navigate(state.promptIndex + 1), arrowright: () => navigate(state.promptIndex + 1),
