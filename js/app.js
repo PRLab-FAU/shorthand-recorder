@@ -2,7 +2,7 @@
 (() => {
   const { PHASE, COLS, C } = Render;
   // Bump on every deployed change; stored in each sample.
-  const APP_VERSION = '0.12.0';
+  const APP_VERSION = '0.13.0';
   const $ = (id) => document.getElementById(id);
   const round = (v, d) => { const f = 10 ** d; return Math.round(v * f) / f; };
   const pad = (n) => String(n).padStart(4, '0');
@@ -156,8 +156,12 @@
   };
   let storeOk = true;
 
-  // undone: strokes removed with "Undo & keep" – [{ stroke, at }], see undoKeep()
-  const newCurrent = () => ({ points: [], strokes: 0, t0: null, startEpoch: null, undone: [] });
+  // undone: strokes removed with "Undo & keep" – [{ stroke, at, group }], see undoKeep();
+  // keepOpen: the last action was "Undo & keep" (no stroke written since) – same group.
+  const newCurrent = () => ({ points: [], strokes: 0, t0: null, startEpoch: null, undone: [], keepOpen: false });
+
+  // Number of correction groups (entries without a group, from older versions, count singly).
+  const undoGroups = (undone) => new Set(undone.map((u, i) => u.group ?? `single${i}`)).size;
 
   // Strokes that are part of the visible writing (not removed with "Undo & keep").
   function visibleStrokes(c = cur) {
@@ -281,6 +285,7 @@
     try { ink.setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
     inkRect = ink.getBoundingClientRect();
     active = { id: e.pointerId, stroke: cur.strokes++, last: null };
+    cur.keepOpen = false; // writing ends a group of "Undo & keep"s
     markDirty();
     record(e, PHASE.DOWN, active.stroke);
     liveDraw();
@@ -327,6 +332,7 @@
       nPoints: points.length,
       nStrokes: [...strokeIds].filter((id) => !undone.some((u) => u.stroke === id)).length, // visible
       nUndone: undone.length,
+      nUndoGroups: undoGroups(undone),
       nHover,
       durationMs: points.length ? points[points.length - 1][C.t] : 0,
       medianDtMs: med === null ? null : round(med, 3),
@@ -411,6 +417,7 @@
 
   // Hides the last visible stroke but keeps it in the data, marked in `undone` with the time
   // of the undo (ms, same time base as t). Only while writing, so that time is meaningful.
+  // Strokes undone one after another without writing in between form one correction group.
   function undoKeep() {
     if (active) return;
     if (cur.t0 === null) {
@@ -419,7 +426,11 @@
     }
     const vis = visibleStrokes();
     if (!vis.length) return;
-    cur.undone.push({ stroke: vis[vis.length - 1], at: round(performance.now() - cur.t0, 3) });
+    const last = cur.undone[cur.undone.length - 1];
+    const group = cur.keepOpen && last?.group != null ? last.group
+      : cur.undone.reduce((m, u) => Math.max(m, u.group ?? -1), -1) + 1;
+    cur.undone.push({ stroke: vis[vis.length - 1], at: round(performance.now() - cur.t0, 3), group });
+    cur.keepOpen = true;
     if (editing) markDirty();
     redraw();
     updateStatus();
@@ -925,7 +936,8 @@
         pressure: '0..1',
         tilt_twist: 'degrees',
         undone: 'per sample: strokes removed with "Undo & keep" – their points are still in points, but they are ' +
-          'not part of the visible writing; at = time of the undo in ms on the t time base',
+          'not part of the visible writing; at = time of the undo in ms on the t time base; group = correction ' +
+          'event (strokes undone one after another without writing in between share a group, numbered 0, 1, …)',
         guides: 'mm from the top of the writing field; helper line of level l lies l * levelMm above the baseline',
         timestamps: 'local time with UTC offset',
       },
@@ -1023,15 +1035,15 @@
 
   function exportCsv() {
     if (!state.samples.length) { toast('No saved samples yet'); return; }
-    const out = ['sample_id,writer_id,prompt,t_ms,x_px,y_px,x_mm,y_mm,pressure,tilt_x,tilt_y,twist,buttons,phase,stroke,undone'];
+    const out = ['sample_id,writer_id,prompt,t_ms,x_px,y_px,x_mm,y_mm,pressure,tilt_x,tilt_y,twist,buttons,phase,stroke,undone,undo_group'];
     for (const s of state.samples) {
       const k = s.canvas.pxPerMm;
       const pre = [s.id, s.writerId, s.prompt].map(csvCell).join(',');
-      const hidden = new Set((s.undone || []).map((u) => u.stroke));
+      const groupOf = new Map((s.undone || []).map((u) => [u.stroke, u.group ?? '']));
       for (const q of s.points) {
         out.push(`${pre},${[q[C.t], q[C.x], q[C.y], round(q[C.x] / k, 4), round(q[C.y] / k, 4),
           q[C.pressure], q[C.tiltX], q[C.tiltY], q[C.twist], q[C.buttons], q[C.phase], q[C.stroke],
-          hidden.has(q[C.stroke]) ? 1 : 0].join(',')}`);
+          groupOf.has(q[C.stroke]) ? 1 : 0, groupOf.get(q[C.stroke]) ?? ''].join(',')}`);
       }
     }
     saveOutput(`${state.session.id}.csv`, new Blob([out.join('\n') + '\n'], { type: 'text/csv' }));
@@ -1396,7 +1408,7 @@
       name.title = s.prompt;
       const meta = document.createElement('small');
       meta.textContent = `${s.stats.nStrokes} strokes · ${s.stats.nPoints} pts · ${(s.stats.durationMs / 1000).toFixed(1)} s`
-        + (s.undone?.length ? ` · ${s.undone.length} undone` : '') + (s.editedAt ? ' · edited' : '');
+        + (s.undone?.length ? ` · ${s.undone.length} undone (${undoGroups(s.undone)} corr.)` : '') + (s.editedAt ? ' · edited' : '');
       const edit = document.createElement('button');
       edit.className = 'mini';
       edit.textContent = 'Edit';
@@ -1420,7 +1432,11 @@
   function updateStatus() {
     const st = stats(cur.points, cur.undone);
     const parts = [`Session ${state.session.id}`, `writer ${state.session.writerId || '—'}`, `${state.samples.length} saved`];
-    if (cur.strokes) parts.push(`current: ${st.nStrokes} strokes${st.nUndone ? ` (+${st.nUndone} undone, kept)` : ''}, ${st.nPoints} points`);
+    if (cur.strokes) {
+      const g = undoGroups(cur.undone);
+      parts.push(`current: ${st.nStrokes} strokes` +
+        (st.nUndone ? ` (+${st.nUndone} undone in ${g} correction${g > 1 ? 's' : ''}, kept)` : '') + `, ${st.nPoints} points`);
+    }
     const rate = st.rateHz ?? state.samples[state.samples.length - 1]?.stats.rateHz;
     if (rate) parts.push(`pen rate ≈ ${rate} Hz`);
     parts.push(storeOk ? 'autosave on' : 'AUTOSAVE OFF');

@@ -187,8 +187,11 @@ Each sample keeps what can vary between samples:
   "canvas": { "widthPx": 1900, "heightPx": 1250, "pxPerMm": 7.4375, "devicePixelRatio": 1 },
   "guides": { "baselinesMm": [24, 59, 94], "helperLevels": [2, 1, -1], "levelMm": 6 },
   "render": { "nib": "pointed", "widthMm": 0.8, … },   // what the writer saw while writing
-  "stats": { "nPoints": 812, "nStrokes": 4, "nUndone": 1, "nHover": 95, "durationMs": 3120, "medianDtMs": 5, "rateHz": 200 },
-  "undone": [ { "stroke": 2, "at": 1834.2 } ],   // only present if "Undo & keep" was used
+  "stats": { "nPoints": 812, "nStrokes": 4, "nUndone": 2, "nUndoGroups": 1, "nHover": 95, "durationMs": 3120, "medianDtMs": 5, "rateHz": 200 },
+  "undone": [                                   // only present if "Undo & keep" was used
+    { "stroke": 3, "at": 1834.2, "group": 0 },
+    { "stroke": 2, "at": 1901.7, "group": 0 }
+  ],
   "columns": ["t","x","y","pressure","tiltX","tiltY","twist","buttons","phase","stroke"],
   "points": [
     [0,412.5,170.25,0.3121,12,-8,0,1,0,0],
@@ -215,15 +218,19 @@ Points are chronological. Hover is recorded between strokes (after the first pen
 
 **Undone strokes:** strokes removed with *Undo & keep* stay in `points` with their stroke index,
 but are **not part of the written sample**. They are listed in the sample's `undone` array:
-`stroke` = stroke index, `at` = time of the undo in ms on the same time base as `t`. To get the
+`stroke` = stroke index, `at` = time of the undo in ms on the same time base as `t`,
+`group` = correction event: strokes undone one after another **without writing in between**
+share a group (numbered 0, 1, … per sample); writing a stroke starts a new group for the next
+undo. The correction of a group are the visible strokes written after its last `at`. To get the
 final writing, drop all points whose `stroke` is listed in `undone`. Strokes removed with plain
-*Undo* are not stored at all.
+*Undo* are not stored at all. (Samples from v0.12 have no `group`; treat each entry as its own
+group.)
 
 `stats` is derived from `points` and only there for convenience; `nStrokes` counts the visible
-strokes, `nUndone` the undone (kept) ones.
+strokes, `nUndone` the undone (kept) ones, `nUndoGroups` the correction events.
 The CSV export is a long table (one row per pen sample) with `sample_id`, `writer_id`,
-`prompt` and the same values plus `x_mm`, `y_mm` and `undone` (1 = point belongs to an undone
-stroke).
+`prompt` and the same values plus `x_mm`, `y_mm`, `undone` (1 = point belongs to an undone
+stroke) and `undo_group` (its correction group, empty otherwise).
 
 Check `stats.rateHz` (also shown in the status bar): it should be close to the tablet's report
 rate. A much lower value means samples are lost somewhere.
