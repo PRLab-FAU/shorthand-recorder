@@ -78,6 +78,8 @@ button:hover { background: #e9edf2; }
 button:active { transform: translateY(1px); }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
 button.primary:hover { background: var(--accent-hover); }
+button.danger { background: #fdecea; border-color: #e4877b; color: #b42318; font-weight: 600; }
+button.danger:hover { background: #f9d5d0; }
 button.icon { width: 48px; padding: 0; font-size: 20px; }
 button.small { min-height: 34px; padding: 0 12px; font-size: 14px; }
 button.mini { min-height: 26px; padding: 0 8px; font-size: 12px; }
