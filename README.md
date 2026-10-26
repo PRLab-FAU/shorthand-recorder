@@ -90,6 +90,15 @@ empty field for the next repetition. **Edit list** switches the list to editable
 
 Hide the settings panel (⚙ or `H`) while participants write.
 
+### Statistics
+
+The *Statistics* section in the settings panel shows for **this session** and for **all
+sessions recorded in this browser**: prompts recorded, samples (incl. repetitions), words,
+characters (without spaces), visible strokes, corrections (*Undo & keep* groups) and writing time
+(pen-down to pen-up of each sample, summed). Words and characters are counted from the labels of
+the saved samples. The totals use a small per-session summary kept in the browser
+(`localStorage`); sessions recorded before v0.14 count once they are loaded again.
+
 ### Merging prompts
 
 **Merge…** below the prompt list switches to selection mode: click the prompts to merge

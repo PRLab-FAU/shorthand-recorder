@@ -2,7 +2,7 @@
 (() => {
   const { PHASE, COLS, C } = Render;
   // Bump on every deployed change; stored in each sample.
-  const APP_VERSION = '0.13.1';
+  const APP_VERSION = '0.14.0';
   const $ = (id) => document.getElementById(id);
   const round = (v, d) => { const f = 10 ** d; return Math.round(v * f) / f; };
   const pad = (n) => String(n).padStart(4, '0');
@@ -844,6 +844,73 @@
     await markChanged();
   }
 
+  // ---------------------------------------------------------------- statistics
+  // Words/characters are counted from the label of each saved sample (what was written);
+  // characters without spaces. A summary per session is kept in the browser, so totals
+  // over all sessions recorded in this browser can be shown.
+  const countWords = (t) => t.split(/\s+/).filter(Boolean).length;
+  const countChars = (t) => [...t.replace(/\s+/g, '')].length;
+
+  function sessionSummary() {
+    const promptsDone = new Set(state.samples.map(positionOf).filter((p) => p !== null));
+    const sum = (f) => state.samples.reduce((a, x) => a + f(x), 0);
+    return {
+      writerId: state.session.writerId,
+      created: state.session.created,
+      samples: state.samples.length,
+      prompts: promptsDone.size,
+      words: sum((x) => countWords(x.prompt || '')),
+      chars: sum((x) => countChars(x.prompt || '')),
+      strokes: sum((x) => x.stats?.nStrokes || 0),
+      corrections: sum((x) => x.stats?.nUndoGroups ?? (x.undone?.length || 0)),
+      durationMs: sum((x) => x.stats?.durationMs || 0),
+    };
+  }
+
+  function storedSummaries() {
+    try { return JSON.parse(localStorage.getItem('sr.sessionStats') || '{}'); } catch { return {}; }
+  }
+
+  function storeSummary(summary) {
+    const all = storedSummaries();
+    if (summary.samples) all[state.session.id] = summary;
+    else delete all[state.session.id];
+    try { localStorage.setItem('sr.sessionStats', JSON.stringify(all)); } catch { /* ignore */ }
+    return all;
+  }
+
+  const fmtDuration = (ms) => {
+    const sec = Math.round(ms / 1000);
+    return sec < 60 ? `${sec} s` : `${Math.floor(sec / 60)} min ${p2(sec % 60)} s`;
+  };
+
+  function renderStats() {
+    const ses = sessionSummary();
+    const all = Object.values(storeSummary(ses));
+    const total = (k) => all.reduce((a, x) => a + (x[k] || 0), 0);
+    const n = state.prompts.length;
+    const rows = [
+      ['Prompts recorded', n ? `${ses.prompts} / ${n}` : String(ses.prompts), String(total('prompts'))],
+      ['Samples', String(ses.samples), String(total('samples'))],
+      ['Words', String(ses.words), String(total('words'))],
+      ['Characters', String(ses.chars), String(total('chars'))],
+      ['Strokes', String(ses.strokes), String(total('strokes'))],
+      ['Corrections (undo & keep)', String(ses.corrections), String(total('corrections'))],
+      ['Writing time', fmtDuration(ses.durationMs), fmtDuration(total('durationMs'))],
+    ];
+    const tbody = $('stats-body');
+    tbody.replaceChildren(...rows.map((cells) => {
+      const tr = document.createElement('tr');
+      cells.forEach((c, i) => {
+        const td = document.createElement(i ? 'td' : 'th');
+        td.textContent = c;
+        tr.append(td);
+      });
+      return tr;
+    }));
+    $('stats-sessions').textContent = `${all.length} session${all.length === 1 ? '' : 's'} with recordings in this browser`;
+  }
+
   function refreshUI() {
     const n = state.prompts.length;
     document.body.classList.toggle('viewing', !!editing && !editing.dirty);
@@ -859,6 +926,7 @@
     renderPromptView();
     renderPromptItems();
     renderSampleList();
+    renderStats();
   }
 
   function setPromptList(text, resetIndex) {
