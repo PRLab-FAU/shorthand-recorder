@@ -2,7 +2,7 @@
 (() => {
   const { PHASE, COLS, C } = Render;
   // Bump on every deployed change; stored in each sample.
-  const APP_VERSION = '0.14.1';
+  const APP_VERSION = '0.14.2';
   const $ = (id) => document.getElementById(id);
   const round = (v, d) => { const f = 10 ** d; return Math.round(v * f) / f; };
   const pad = (n) => String(n).padStart(4, '0');

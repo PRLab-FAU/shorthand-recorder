@@ -271,10 +271,12 @@ Bump `APP_VERSION` in `js/app.js` for every deployed change (it is stored in eac
 Note: the browser autosave belongs to the site address – data autosaved under `file://` or
 another URL is not visible on the hosted version (files in the output folder are unaffected).
 
-## Impressum
+## Impressum and privacy
 
-The status bar links to the imprint of the Pattern Recognition Lab, FAU
-(<https://lme.tf.fau.de/imprint>), opened in a new tab.
+The status bar links to the imprint (<https://lme.tf.fau.de/imprint>) and the privacy policy
+(<https://lme.tf.fau.de/privacy>) of the Pattern Recognition Lab, FAU, opened in a new tab.
+Note: the lab's privacy policy describes FAU's web servers; this app is hosted on Firebase
+(Google), which is not covered there.
 
 ## Files
 
