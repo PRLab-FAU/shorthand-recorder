@@ -46,8 +46,8 @@ saving and keyboard shortcuts.
 No build step and no dependencies – it is plain HTML, CSS and JavaScript:
 
 ```bash
-git clone <repository-url>
-cd shorthand_recorder
+git clone https://github.com/PRLab-FAU/shorthand-recorder.git
+cd shorthand-recorder
 python3 -m http.server 8765 --directory .
 ```
 
