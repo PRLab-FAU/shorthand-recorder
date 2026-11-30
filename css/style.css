@@ -243,15 +243,18 @@ dialog .info { max-width: 420px; }
 
 /* ---- status bar ---- */
 #status {
+  display: flex;
+  gap: 16px;
+  align-items: center;
   padding: 6px 14px;
   font-size: 13px;
   color: var(--muted);
   background: var(--panel);
   border-top: 1px solid var(--line);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
+#status-text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#status a.legal { flex: none; color: var(--muted); }
+#status a.legal:hover { color: var(--accent); }
 
 /* ---- statistics ---- */
 table.stats { width: 100%; border-collapse: collapse; font-size: 14px; margin: 6px 0; }

@@ -271,6 +271,11 @@ Bump `APP_VERSION` in `js/app.js` for every deployed change (it is stored in eac
 Note: the browser autosave belongs to the site address – data autosaved under `file://` or
 another URL is not visible on the hosted version (files in the output folder are unaffected).
 
+## Impressum
+
+The status bar links to the imprint of the Pattern Recognition Lab, FAU
+(<https://lme.tf.fau.de/imprint>), opened in a new tab.
+
 ## Files
 
 - `index.html`, `css/style.css`
